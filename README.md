@@ -48,13 +48,13 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 
 - **Supabase** creates the PostgreSQL project. Auth, migrations, private storage and RLS are the next milestone.
 - **Vercel** uses the Next.js framework and project root `apps/web`. Keep the npm lockfile at the monorepo root. The [GroundTutor project](https://vercel.com/lakshyarora14-4128s-projects/groundtutor-ai/settings/build-and-deployment) is configured for a later deployment.
-- **Render** is the selected API host. When deploying from Git, create a Docker Web Service with root `apps/api`, Dockerfile path `./Dockerfile`, Docker build context `.`, and health check path `/health`. The container binds to `PORT`. Put backend secrets in the Render service environment.
+- **Render** is the selected API host. The [GroundTutor project](https://dashboard.render.com/project/prj-dce246e1egvs738v906g) has a Production environment. When deploying from Git, create a Docker Web Service with root `apps/api`, Dockerfile path `./Dockerfile`, Docker build context `.`, and health check path `/health`. The container binds to `PORT`. Put backend secrets in the Render service environment.
 
 ## First-hour verification
 
-- The Next.js production build, web and API lint, TypeScript checking and three API tests passed locally. A running Uvicorn instance returned HTTP 200 from `/health`.
+- The Next.js production build, web and API lint, TypeScript checking and three API tests passed locally. The production web homepage and the running Uvicorn `/health` route both returned HTTP 200.
 - On December 11, 2026, Meta's Playground ran `muse-spark-1.3` with a JSON schema and returned `{"answer":"Paris"}`. The API route returned HTTP 401 without credentials. The local smoke commands verify authenticated API access and the actual Supabase database separately.
-- Vercel was provisioned with the Next.js preset and the `apps/web` root. Docker and hosted deployment need their own verification.
+- Vercel was provisioned with the Next.js preset and the `apps/web` root. A Render project is ready for the API. Docker and hosted deployment need their own verification.
 
 ## AI assistance
 
