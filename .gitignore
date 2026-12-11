@@ -13,3 +13,5 @@ __pycache__/
 .cache/
 .vercel/
 .railway/
+supabase/.temp/
+supabase/.branches/
