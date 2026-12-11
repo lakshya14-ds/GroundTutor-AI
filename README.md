@@ -53,7 +53,8 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 ## First-hour verification
 
 - The Next.js production build, web and API lint, TypeScript checking and three API tests passed locally. The production web homepage and the running Uvicorn `/health` route both returned HTTP 200.
-- On December 11, 2026, Meta's Playground ran `muse-spark-1.3` with a JSON schema and returned `{"answer":"Paris"}`. The API route returned HTTP 401 without credentials. The local smoke commands verify authenticated API access and the actual Supabase database separately.
+- On December 11, 2026, the local Spark smoke command called `muse-spark-1.3` over the authenticated Meta API, received HTTP 200 and validated the JSON response against its schema.
+- The local DB smoke command connected to the project's Supabase Session pooler over TLS and received `1` from PostgreSQL `SELECT 1`.
 - Vercel was provisioned with the Next.js preset and the `apps/web` root. A Render project is ready for the API. Docker and hosted deployment need their own verification.
 
 ## AI assistance

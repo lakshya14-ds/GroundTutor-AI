@@ -83,6 +83,9 @@ def main() -> int:
         except httpx.HTTPStatusError as error:
             print(f"{name}: Meta returned HTTP {error.response.status_code}")
             failed = True
+        except psycopg.ProgrammingError:
+            print(f"{name}: check the PostgreSQL URI saved in DATABASE_URL")
+            failed = True
         except (httpx.RequestError, psycopg.Error, KeyError, TypeError, ValueError, IndexError) as error:
             print(f"{name}: check failed ({type(error).__name__})")
             failed = True
