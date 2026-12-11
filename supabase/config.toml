@@ -1,0 +1,8 @@
+project_id = "groundtutor-ai"
+
+[db]
+major_version = 17
+
+[auth]
+site_url = "http://localhost:3000"
+enable_anonymous_sign_ins = true
