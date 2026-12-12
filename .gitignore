@@ -15,3 +15,5 @@ __pycache__/
 .railway/
 supabase/.temp/
 supabase/.branches/
+.onnx/
+apps/api/.onnx/

@@ -1,0 +1,750 @@
+"""Trusted indexing seam: chunk windows become scoped, embedded database rows.
+
+These functions run with database credentials in a trusted worker or test
+environment. They bind ownership from verified UUIDs,
+persist each document's complete chunk set atomically, and keep deterministic
+citation IDs so identical retries retain IDs. Concurrent deletion cannot
+resurrect rows: writers lock the document row first and abort when it is gone,
+and the composite foreign keys cascade leftover cleanup.
+
+The preparation worker marks a document ``ready`` after storing its full
+embedded chunk set, topics, and topic-to-chunk evidence mappings.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Literal
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+from psycopg import Connection
+
+from app.contracts import AskResult, Attempt, Evidence, Question
+from app.grading import (
+    GradedAnswer,
+    GradingError,
+    SavedCriterion,
+    grade_answer,
+)
+from app.qa import MAX_CONTEXT_CHARS as QA_MAX_CONTEXT_CHARS
+from app.qa import answer_question
+from app.questions import (
+    MAX_CONTEXT_CHARS,
+    MAX_CONTEXT_CHUNKS,
+    GeneratedQuestion,
+    QuestionContext,
+    QuestionError,
+    generate_question,
+)
+from app.retrieval.chunking import RetrievalWindow, stable_chunk_id
+from app.retrieval.embeddings import PassageEncoder
+from app.retrieval.errors import RetrievalError
+from app.retrieval.search import hybrid_search, lexical_candidates, vector_literal
+from app.topics import GroundedTopic
+
+DocumentStatus = Literal["pending", "processing", "ready", "failed"]
+TOPIC_NAMESPACE = uuid5(NAMESPACE_URL, "groundtutor.ai/topic/v1")
+LEXICAL_EXPANSION_HITS = 4
+
+_ABORTED_MESSAGE = "The source changed during processing. Retry the import."
+_MISSING_MESSAGE = "The source document is no longer available."
+
+
+def stable_topic_id(document_id: UUID, title: str) -> UUID:
+    """Return the deterministic ID for one topic title in a document."""
+    if not isinstance(document_id, UUID):
+        raise TypeError("document_id must be a UUID")
+    return uuid5(TOPIC_NAMESPACE, f"{document_id}:{title.casefold().strip()}")
+
+
+def build_chunk_rows(
+    windows: list[RetrievalWindow],
+    embeddings: list[list[float]],
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+) -> list[dict]:
+    """Shape windows plus embeddings into ``public.chunks`` rows (pure)."""
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    if len(windows) != len(embeddings):
+        raise ValueError("windows and embeddings must align one-to-one")
+    if not windows:
+        raise ValueError("at least one window is required")
+    rows = []
+    for window, embedding in zip(windows, embeddings, strict=True):
+        rows.append(
+            {
+                "id": str(stable_chunk_id(document_id, window.ordinal, window.content)),
+                "document_id": str(document_id),
+                "owner_id": str(owner_id),
+                "ordinal": window.ordinal,
+                "page_number": window.page_number,
+                "paragraph_number": window.paragraph_number,
+                "content": window.content,
+                "embedding": vector_literal(embedding),
+            }
+        )
+    return rows
+
+
+def _lock_document(conn: Connection, *, document_id: UUID, owner_id: UUID) -> None:
+    row = conn.execute(
+        "select id from public.documents where id = %s and owner_id = %s for update",
+        (document_id, owner_id),
+    ).fetchone()
+    if row is None:
+        raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+
+
+def index_document_chunks(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    windows: list[RetrievalWindow],
+    embeddings: list[list[float]],
+) -> list[UUID]:
+    """Store one document's complete embedded chunk set atomically.
+
+    Commits on success, even when the caller already holds an open
+    transaction (psycopg nests ``transaction()`` as a savepoint).
+    """
+    rows = build_chunk_rows(windows, embeddings, document_id=document_id, owner_id=owner_id)
+    with conn.transaction():
+        _lock_document(conn, document_id=document_id, owner_id=owner_id)
+        conn.execute(
+            "delete from public.chunks where document_id = %s and owner_id = %s",
+            (document_id, owner_id),
+        )
+        params = [
+            (
+                row["id"],
+                row["document_id"],
+                row["owner_id"],
+                row["ordinal"],
+                row["page_number"],
+                row["paragraph_number"],
+                row["content"],
+                row["embedding"],
+            )
+            for row in rows
+        ]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """insert into public.chunks
+                     (id, document_id, owner_id, ordinal, page_number, paragraph_number,
+                      content, embedding)
+                   values (%s, %s, %s, %s, %s, %s, %s, (%s)::extensions.vector)""",
+                params,
+            )
+    conn.commit()
+    return [UUID(row["id"]) for row in rows]
+
+
+def set_document_status(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    status: DocumentStatus,
+    expected_from: DocumentStatus,
+) -> None:
+    """Move one owned document between statuses with compare-and-swap."""
+    if status not in ("pending", "processing", "ready", "failed"):
+        raise ValueError("unknown status")
+    if expected_from not in ("pending", "processing", "ready", "failed"):
+        raise ValueError("unknown expected status")
+    cursor = conn.execute(
+        """update public.documents set status = %s
+            where id = %s and owner_id = %s and status = %s""",
+        (status, document_id, owner_id, expected_from),
+    )
+    conn.commit()
+    if cursor.rowcount == 0:
+        raise RetrievalError("indexing_aborted", _ABORTED_MESSAGE)
+
+
+def store_topics(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    topics: list[GroundedTopic],
+) -> list[UUID]:
+    """Store one document's topics plus evidence mapping atomically.
+
+    Commits on success, even when the caller already holds an open
+    transaction (psycopg nests ``transaction()`` as a savepoint).
+    """
+    if not topics:
+        raise ValueError("at least one topic is required")
+    with conn.transaction():
+        _lock_document(conn, document_id=document_id, owner_id=owner_id)
+        conn.execute(
+            "delete from public.topics where document_id = %s and owner_id = %s",
+            (document_id, owner_id),
+        )
+        topic_ids: list[UUID] = []
+        for topic in topics:
+            topic_id = stable_topic_id(document_id, topic.title)
+            topic_ids.append(topic_id)
+            # Several verified quotes can point at the same stored topic-to-chunk relation.
+            evidence_chunks = dict.fromkeys(chunk_id for chunk_id, _ in topic.evidence)
+            conn.execute(
+                "insert into public.topics (id, document_id, owner_id, title)"
+                " values (%s, %s, %s, %s)",
+                (topic_id, document_id, owner_id, topic.title),
+            )
+            try:
+                with conn.cursor() as cursor:
+                    cursor.executemany(
+                        """insert into public.topic_evidence
+                             (topic_id, chunk_id, document_id, owner_id)
+                           values (%s, %s, %s, %s)""",
+                        [
+                            (topic_id, chunk_id, document_id, owner_id)
+                            for chunk_id in evidence_chunks
+                        ],
+                    )
+            except Exception as error:
+                raise RetrievalError("indexing_aborted", _ABORTED_MESSAGE) from error
+    conn.commit()
+    return topic_ids
+
+
+def load_topic_context(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    topic_id: UUID,
+) -> tuple[str, list[QuestionContext]]:
+    """Load the topic title plus bounded, scoped evidence contexts.
+
+    Starts with the topic's linked chunks in ordinal order. When fewer than
+    two chunks are linked, adds up to four same-document lexical hits on the
+    topic title. Caps the context at twelve chunks and 60,000 characters.
+    """
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    if not isinstance(topic_id, UUID):
+        raise TypeError("topic_id must be a UUID from the trusted context")
+    topic = conn.execute(
+        "select title from public.topics where id = %s and document_id = %s and owner_id = %s",
+        (topic_id, document_id, owner_id),
+    ).fetchone()
+    if topic is None:
+        raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+    rows = conn.execute(
+        """select c.id, c.page_number, c.paragraph_number, c.content
+             from public.topic_evidence e
+             join public.chunks c on c.id = e.chunk_id
+            where e.topic_id = %s and e.document_id = %s and e.owner_id = %s
+              and c.document_id = %s and c.owner_id = %s
+            order by c.ordinal asc""",
+        (topic_id, document_id, owner_id, document_id, owner_id),
+    ).fetchall()
+    contexts = [
+        QuestionContext(
+            chunk_id=row[0], page_number=row[1], paragraph_number=row[2], content=row[3]
+        )
+        for row in rows
+    ]
+    if len(contexts) < 2:
+        seen = {context.chunk_id for context in contexts}
+        for chunk_id, _ in lexical_candidates(
+            conn, owner_id=owner_id, document_id=document_id,
+            query=topic[0], limit=LEXICAL_EXPANSION_HITS,
+        ):
+            if chunk_id in seen:
+                continue
+            row = conn.execute(
+                """select id, page_number, paragraph_number, content
+                     from public.chunks
+                    where id = %s and document_id = %s and owner_id = %s""",
+                (chunk_id, document_id, owner_id),
+            ).fetchone()
+            if row is not None:
+                seen.add(chunk_id)
+                contexts.append(
+                    QuestionContext(
+                        chunk_id=row[0], page_number=row[1],
+                        paragraph_number=row[2], content=row[3],
+                    )
+                )
+    bounded: list[QuestionContext] = []
+    total_chars = 0
+    for context in contexts:
+        if len(bounded) >= MAX_CONTEXT_CHUNKS:
+            break
+        if total_chars + len(context.content) > MAX_CONTEXT_CHARS and bounded:
+            break
+        bounded.append(context)
+        total_chars += len(context.content)
+    return topic[0], bounded
+
+
+def build_rubric_payload(question: GeneratedQuestion) -> dict:
+    """Shape a validated rubric into the private stored JSON (pure)."""
+    return {
+        "version": "v1",
+        "criteria": [
+            {
+                "id": criterion.id,
+                "concept": criterion.concept,
+                "weight": criterion.weight,
+                "evidence": [
+                    {
+                        "chunk_id": str(item.chunk_id),
+                        "quote": item.quote,
+                        "page_number": item.page_number,
+                        "paragraph_number": item.paragraph_number,
+                    }
+                    for item in criterion.evidence
+                ],
+            }
+            for criterion in question.criteria
+        ],
+    }
+
+
+def store_question(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    topic_id: UUID,
+    question: GeneratedQuestion,
+) -> UUID:
+    """Persist one public question plus its private rubric atomically.
+
+    Re-locks the document, rechecks the topic and every cited chunk under the
+    same owner and document, then inserts both rows in one transaction. Any
+    failure rolls back both rows. Commits on success, even when the caller
+    already holds an open transaction.
+    """
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    if not isinstance(topic_id, UUID):
+        raise TypeError("topic_id must be a UUID from the trusted context")
+    cited = [item.chunk_id for criterion in question.criteria for item in criterion.evidence]
+    if not cited:
+        raise ValueError("at least one cited chunk is required")
+    question_id = uuid4()
+    with conn.transaction():
+        _lock_document(conn, document_id=document_id, owner_id=owner_id)
+        topic = conn.execute(
+            "select id from public.topics"
+            " where id = %s and document_id = %s and owner_id = %s for update",
+            (topic_id, document_id, owner_id),
+        ).fetchone()
+        if topic is None:
+            raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        rows = conn.execute(
+            "select id from public.chunks"
+            " where id = any(%s) and document_id = %s and owner_id = %s",
+            (cited, document_id, owner_id),
+        ).fetchall()
+        if {row[0] for row in rows} != set(cited):
+            raise RetrievalError("indexing_aborted", _ABORTED_MESSAGE)
+        conn.execute(
+            """insert into public.questions
+                 (id, document_id, owner_id, topic_id, kind, language, prompt)
+               values (%s, %s, %s, %s, %s, %s, %s)""",
+            (
+                question_id, document_id, owner_id, topic_id,
+                question.kind, question.language, question.prompt,
+            ),
+        )
+        conn.execute(
+            "insert into private.question_rubrics (question_id, rubric) values (%s, %s)",
+            (question_id, json.dumps(build_rubric_payload(question))),
+        )
+    conn.commit()
+    return question_id
+
+
+def project_question(
+    *,
+    question_id: UUID,
+    document_id: UUID,
+    topic_id: UUID,
+    kind: str,
+    language: str,
+    prompt: str,
+) -> Question:
+    """Project stored values onto the public Question DTO (rubric excluded)."""
+    return Question(
+        id=question_id,
+        document_id=document_id,
+        topic_id=topic_id,
+        kind=kind,  # type: ignore[arg-type]
+        language=language,  # type: ignore[arg-type]
+        prompt=prompt,
+    )
+
+
+def create_question(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    topic_id: UUID,
+    kind: str,
+    language: str,
+    client,
+) -> Question:
+    """Generate, verify, and persist one question through the trusted seam.
+
+    Loads scoped topic evidence, generates with at most one retry, abstains on
+    insufficient material, and returns the public DTO. Nothing is persisted
+    until a candidate is fully validated and verified.
+    """
+    _, contexts = load_topic_context(
+        conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id
+    )
+    if not contexts:
+        raise QuestionError(
+            "question_abstained", "There is not enough material for a question."
+        )
+    generated = generate_question(contexts, kind=kind, language=language, client=client)
+    question_id = store_question(
+        conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id,
+        question=generated,
+    )
+    return project_question(
+        question_id=question_id,
+        document_id=document_id,
+        topic_id=topic_id,
+        kind=generated.kind,
+        language=generated.language,
+        prompt=generated.prompt,
+    )
+
+
+@dataclass(frozen=True)
+class GradableQuestion:
+    """Owned question plus validated rubric and reloaded evidence."""
+
+    question_id: UUID
+    document_id: UUID
+    topic_id: UUID
+    kind: str
+    language: str
+    prompt: str
+    criteria: list[SavedCriterion]
+    contexts: dict[UUID, QuestionContext]
+
+
+_STALE_MESSAGE = "This question can no longer be graded against its source."
+
+
+def _validate_stored_rubric(rubric: object) -> list[dict]:
+    if not isinstance(rubric, dict) or rubric.get("version") != "v1":
+        raise GradingError("grading_stale", _STALE_MESSAGE)
+    criteria = rubric.get("criteria")
+    if not isinstance(criteria, list) or not 2 <= len(criteria) <= 6:
+        raise GradingError("grading_stale", _STALE_MESSAGE)
+    seen: set[str] = set()
+    total = 0
+    for entry in criteria:
+        if not isinstance(entry, dict):
+            raise GradingError("grading_stale", _STALE_MESSAGE)
+        criterion_id = entry.get("id")
+        concept = entry.get("concept")
+        weight = entry.get("weight")
+        evidence = entry.get("evidence")
+        if (
+            not isinstance(criterion_id, str)
+            or not criterion_id.strip()
+            or criterion_id in seen
+            or not isinstance(concept, str)
+            or not concept.strip()
+            or not isinstance(weight, int)
+            or isinstance(weight, bool)
+            or weight < 1
+            or not isinstance(evidence, list)
+            or not evidence
+        ):
+            raise GradingError("grading_stale", _STALE_MESSAGE)
+        seen.add(criterion_id)
+        total += weight
+        for item in evidence:
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("chunk_id"), str)
+                or not isinstance(item.get("quote"), str)
+                or not item["quote"].strip()
+            ):
+                raise GradingError("grading_stale", _STALE_MESSAGE)
+            try:
+                UUID(item["chunk_id"])
+            except ValueError:
+                raise GradingError("grading_stale", _STALE_MESSAGE) from None
+    if total != 100:
+        raise GradingError("grading_stale", _STALE_MESSAGE)
+    return criteria
+
+
+def load_gradable(
+    conn: Connection, *, owner_id: UUID, question_id: UUID
+) -> GradableQuestion:
+    """Load the owned question, private rubric, and revalidated evidence.
+
+    Scopes everything by learner and document, reloads cited chunks from
+    current canonical text, and takes locators from trusted records. Missing,
+    stale, or inconsistent evidence raises a typed failure with no score.
+    """
+    if not isinstance(owner_id, UUID) or not isinstance(question_id, UUID):
+        raise TypeError("owner_id and question_id must be UUIDs from the trusted context")
+    row = conn.execute(
+        """select id, document_id, topic_id, kind, language, prompt
+             from public.questions where id = %s and owner_id = %s""",
+        (question_id, owner_id),
+    ).fetchone()
+    if row is None:
+        raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+    rubric_row = conn.execute(
+        "select rubric from private.question_rubrics where question_id = %s",
+        (question_id,),
+    ).fetchone()
+    if rubric_row is None:
+        raise GradingError("grading_stale", _STALE_MESSAGE)
+    entries = _validate_stored_rubric(rubric_row[0])
+    cited = [UUID(item["chunk_id"]) for entry in entries for item in entry["evidence"]]
+    chunks = conn.execute(
+        """select id, page_number, paragraph_number, content from public.chunks
+            where id = any(%s) and document_id = %s and owner_id = %s""",
+        (cited, row[1], owner_id),
+    ).fetchall()
+    by_id = {chunk[0]: chunk for chunk in chunks}
+    if set(by_id) != set(cited):
+        raise GradingError("grading_stale", _STALE_MESSAGE)
+    criteria: list[SavedCriterion] = []
+    contexts: dict[UUID, QuestionContext] = {}
+    for entry in entries:
+        evidence: list[tuple[UUID, str]] = []
+        for item in entry["evidence"]:
+            chunk_id = UUID(item["chunk_id"])
+            quote = item["quote"].strip()
+            chunk = by_id[chunk_id]
+            if quote not in chunk[3]:
+                raise GradingError("grading_stale", _STALE_MESSAGE)
+            evidence.append((chunk_id, quote))
+            contexts.setdefault(
+                chunk_id,
+                QuestionContext(
+                    chunk_id=chunk_id, page_number=chunk[1],
+                    paragraph_number=chunk[2], content=chunk[3],
+                ),
+            )
+        criteria.append(
+            SavedCriterion(
+                id=entry["id"], concept=entry["concept"].strip(),
+                weight=entry["weight"], evidence=tuple(evidence),
+            )
+        )
+    return GradableQuestion(
+        question_id=row[0], document_id=row[1], topic_id=row[2], kind=row[3],
+        language=row[4], prompt=row[5], criteria=criteria, contexts=contexts,
+    )
+
+
+def build_feedback_payload(graded: GradedAnswer) -> dict:
+    """Shape a validated outcome into the learner-safe stored JSON (pure)."""
+    evidence: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for grade in graded.grades:
+        for item in grade.evidence:
+            key = (str(item.chunk_id), item.quote)
+            if key in seen:
+                continue
+            seen.add(key)
+            evidence.append(
+                {
+                    "chunk_id": str(item.chunk_id),
+                    "quote": item.quote,
+                    "page_number": item.page_number,
+                    "paragraph_number": item.paragraph_number,
+                }
+            )
+    return {"version": "v1", "summary": graded.feedback, "evidence": evidence}
+
+
+def store_attempt(
+    conn: Connection,
+    *,
+    owner_id: UUID,
+    question_id: UUID,
+    document_id: UUID,
+    answer: str,
+    graded: GradedAnswer,
+) -> UUID:
+    """Persist one validated attempt atomically; rechecks evidence first.
+
+    Re-locks the question and document, rechecks every cited chunk ID and
+    quote against current canonical text, then inserts the attempt with the
+    Python-computed score and learner-safe feedback. Any failure rolls back.
+    """
+    if not isinstance(owner_id, UUID) or not isinstance(question_id, UUID):
+        raise TypeError("owner_id and question_id must be UUIDs from the trusted context")
+    if not isinstance(document_id, UUID):
+        raise TypeError("document_id must be a UUID from the trusted context")
+    if graded.score is not None and not 0.0 <= graded.score <= 100.0:
+        raise ValueError("score must be within [0, 100]")
+    cited = [item.chunk_id for grade in graded.grades for item in grade.evidence]
+    quotes = [item.quote for grade in graded.grades for item in grade.evidence]
+    attempt_id = uuid4()
+    with conn.transaction():
+        question = conn.execute(
+            "select id, document_id from public.questions"
+            " where id = %s and owner_id = %s for update",
+            (question_id, owner_id),
+        ).fetchone()
+        if question is None or question[1] != document_id:
+            raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        document = conn.execute(
+            "select id from public.documents where id = %s and owner_id = %s for update",
+            (document_id, owner_id),
+        ).fetchone()
+        if document is None:
+            raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        rows = conn.execute(
+            "select id, content from public.chunks"
+            " where id = any(%s) and document_id = %s and owner_id = %s",
+            (cited, document_id, owner_id),
+        ).fetchall()
+        contents = {row[0]: row[1] for row in rows}
+        if set(contents) != set(cited):
+            raise GradingError("grading_stale", _STALE_MESSAGE)
+        for chunk_id, quote in zip(cited, quotes, strict=True):
+            if quote not in contents[chunk_id]:
+                raise GradingError("grading_stale", _STALE_MESSAGE)
+        conn.execute(
+            """insert into public.attempts
+                 (id, document_id, owner_id, question_id, answer, score, feedback)
+               values (%s, %s, %s, %s, %s, %s, %s)""",
+            (
+                attempt_id, document_id, owner_id, question_id, answer,
+                graded.score, json.dumps(build_feedback_payload(graded)),
+            ),
+        )
+    conn.commit()
+    return attempt_id
+
+
+def project_attempt(
+    *,
+    attempt_id: UUID,
+    question_id: UUID,
+    score: float | None,
+    feedback: dict,
+) -> Attempt:
+    """Project stored values onto the public Attempt DTO (rubric excluded)."""
+    if not isinstance(feedback, dict) or feedback.get("version") != "v1":
+        raise ValueError("unknown feedback payload")
+    summary = feedback.get("summary")
+    items = feedback.get("evidence")
+    if not isinstance(summary, str) or not isinstance(items, list):
+        raise TypeError("unknown feedback payload")
+    evidence = [
+        Evidence(
+            chunk_id=UUID(item["chunk_id"]),
+            quote=item["quote"],
+            page_number=item.get("page_number"),
+            paragraph_number=item.get("paragraph_number"),
+        )
+        for item in items
+    ]
+    return Attempt(id=attempt_id, question_id=question_id, score=score,
+                   feedback=summary, evidence=evidence)
+
+
+def grade_attempt(
+    conn: Connection,
+    *,
+    owner_id: UUID,
+    question_id: UUID,
+    answer: str,
+    client,
+) -> Attempt:
+    """Grade one answer through the trusted seam and persist the attempt.
+
+    Loads the saved rubric with revalidated evidence, grades with at most one
+    retry, and stores the validated attempt. Stale evidence and provider
+    failures persist nothing; ungradable answers persist with a null score.
+    """
+    bundle = load_gradable(conn, owner_id=owner_id, question_id=question_id)
+    graded = grade_answer(
+        bundle.prompt, bundle.criteria, bundle.contexts, answer,
+        language=bundle.language, client=client,
+    )
+    attempt_id = store_attempt(
+        conn, owner_id=owner_id, question_id=bundle.question_id,
+        document_id=bundle.document_id, answer=answer, graded=graded,
+    )
+    return project_attempt(
+        attempt_id=attempt_id, question_id=bundle.question_id,
+        score=graded.score, feedback=build_feedback_payload(graded),
+    )
+
+
+def answer_document_question(
+    conn: Connection,
+    encoder: PassageEncoder,
+    *,
+    owner_id: UUID,
+    document_id: UUID,
+    question: str,
+    language: str,
+    client,
+) -> AskResult:
+    """Answer one question from the active document only (no persistence).
+
+    Confirms ownership, retrieves a bounded same-document evidence set, and
+    answers with citations or refuses. Foreign and inactive-document evidence
+    never reaches the model.
+    """
+    if not isinstance(owner_id, UUID) or not isinstance(document_id, UUID):
+        raise TypeError("owner_id and document_id must be UUIDs from the trusted context")
+    if language not in ("en", "hi"):
+        raise ValueError("unknown language")
+    document = conn.execute(
+        "select id from public.documents where id = %s and owner_id = %s",
+        (document_id, owner_id),
+    ).fetchone()
+    if document is None:
+        raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+    hits = hybrid_search(
+        conn, encoder, owner_id=owner_id, document_id=document_id, query=question, top_n=8
+    )
+    contexts: list[QuestionContext] = []
+    total_chars = 0
+    for hit in hits:
+        if total_chars + len(hit.content) > QA_MAX_CONTEXT_CHARS and contexts:
+            break
+        contexts.append(
+            QuestionContext(
+                chunk_id=hit.chunk_id, page_number=hit.page_number,
+                paragraph_number=hit.paragraph_number, content=hit.content,
+            )
+        )
+        total_chars += len(hit.content)
+    answered = answer_question(contexts, question, language=language, client=client)
+    evidence: list[Evidence] = []
+    seen: set[tuple[str, str]] = set()
+    for claim in answered.claims:
+        for item in claim.evidence:
+            key = (str(item.chunk_id), item.quote)
+            if key in seen:
+                continue
+            seen.add(key)
+            evidence.append(
+                Evidence(
+                    chunk_id=item.chunk_id, quote=item.quote,
+                    page_number=item.page_number, paragraph_number=item.paragraph_number,
+                )
+            )
+    return AskResult(status=answered.status, answer=answered.answer, evidence=evidence)  # type: ignore[arg-type]

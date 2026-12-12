@@ -1,1 +1,89 @@
 @import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: #fff;
+  --color-secondary: #eaf0e8;
+  --color-secondary-foreground: #294538;
+  --color-muted: #edf1e9;
+  --color-muted-foreground: #526157;
+  --color-accent: #e7eee5;
+  --color-accent-foreground: #233f33;
+  --color-border: #dce3d8;
+  --color-input: #ccd7cc;
+  --color-ring: #4e8069;
+  --color-destructive: #9c3028;
+  --radius-sm: 0.4rem;
+  --radius-md: 0.55rem;
+  --radius-lg: 0.7rem;
+  --radius-xl: 0.9rem;
+}
+
+:root {
+  color-scheme: light;
+  --background: #f3f5ef;
+  --foreground: #182b24;
+  --card: #fdfefa;
+  --primary: #225641;
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground antialiased; }
+  button:not(:disabled) { cursor: pointer; }
+  select {
+    @apply w-full rounded-md border border-input bg-card px-3 py-2 text-sm;
+    min-height: 2.4rem;
+  }
+  :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 3px; }
+}
+
+.workspace-header { @apply border-b bg-card; }
+.workspace-header-inner {
+  @apply mx-auto flex max-w-6xl items-center gap-3 px-4 py-3.5 text-lg font-semibold sm:px-8;
+}
+.brand-icon {
+  @apply grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-lg text-white;
+  font-family: Georgia, serif;
+}
+.brand-icon-large { @apply size-12 text-3xl; }
+.header-divider { @apply h-5 w-px bg-border; }
+.workspace { @apply mx-auto max-w-6xl px-4 py-7 sm:px-8 sm:py-12; }
+.workspace-heading { @apply mb-7 flex flex-wrap items-end justify-between gap-4; }
+.workspace-heading h1, .welcome h1 {
+  @apply text-4xl leading-tight font-normal tracking-tight sm:text-5xl;
+  font-family: Georgia, "Times New Roman", serif;
+}
+.workspace-heading p { @apply mt-2 text-sm text-muted-foreground sm:text-base; }
+.language-field { @apply w-auto min-w-36! gap-1.5!; }
+.workspace-grid { @apply grid items-start gap-5 md:grid-cols-[17rem_minmax(0,1fr)] lg:grid-cols-[19rem_minmax(0,1fr)]; }
+.library { @apply min-w-0; }
+.study-column { @apply flex min-w-0 flex-col gap-4; }
+.source-list { @apply grid gap-1.5; }
+.source-item {
+  @apply flex w-full min-w-0 flex-col gap-1 rounded-lg border border-transparent px-3 py-2.5 text-left hover:bg-muted;
+}
+.source-item-active { @apply border-border bg-muted; }
+.source-item-title { @apply max-w-full text-sm font-semibold wrap-anywhere; }
+.source-item-meta { @apply text-xs text-muted-foreground; }
+.workspace-empty { @apply min-h-44 justify-center border-dashed bg-transparent shadow-none; }
+.document-title { @apply text-2xl leading-snug font-semibold wrap-anywhere sm:text-3xl; }
+.study-actions { @apply flex flex-wrap gap-2 border-b pb-4; }
+.practice-controls { @apply grid gap-3! sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end; }
+.practice-controls button { @apply h-[2.4rem] justify-self-start; }
+.question-area { @apply flex flex-col gap-4 rounded-xl border bg-background p-4 sm:p-5; }
+.question-prompt { @apply text-lg leading-relaxed font-medium wrap-anywhere; }
+.feedback-card { @apply gap-3 bg-secondary shadow-none; }
+.score { @apply rounded-md bg-card px-2.5 py-1 text-sm font-semibold text-primary; }
+.citation { @apply flex min-w-0 flex-col rounded-lg border bg-card px-3 pt-1 pb-3; }
+.readable-text { @apply text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere sm:text-base; }
+.citation blockquote { @apply text-sm text-muted-foreground; }
+.source-viewer { @apply flex min-w-0 flex-col gap-3 rounded-xl border bg-muted p-3 sm:p-5; }
+.source-viewer h3 { @apply scroll-mt-5 text-lg font-semibold; }
+.source-passage { @apply rounded-lg border bg-card p-4; }
+.source-passage mark { @apply rounded-sm bg-amber-200 text-foreground; }
+.welcome { @apply mx-auto flex max-w-xl flex-col items-start gap-5 px-5 py-18 sm:py-24; }

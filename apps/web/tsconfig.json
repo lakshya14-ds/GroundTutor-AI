@@ -16,6 +16,7 @@
     "jsx": "react-jsx",
     "incremental": true,
     "skipLibCheck": true,
+    "paths": { "@/*": ["./*"] },
     "plugins": [
       {
         "name": "next"

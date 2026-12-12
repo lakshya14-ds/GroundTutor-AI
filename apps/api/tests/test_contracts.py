@@ -21,7 +21,8 @@ def test_study_routes_require_bearer_and_publish_openapi():
         assert (await client.get("/documents")).status_code == 401
         paths = (await client.get("/openapi.json")).json()["paths"]
         assert paths["/documents"]["post"]["security"] == [{"HTTPBearer": []}]
-        assert "501" in paths["/questions"]["post"]["responses"]
+        assert "503" in paths["/questions"]["post"]["responses"]
+        assert "501" in paths["/transcribe"]["post"]["responses"]
 
     exercise(check)
 

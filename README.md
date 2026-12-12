@@ -1,10 +1,24 @@
 # GroundTutor AI
 
-GroundTutor turns a learner's PDFs, pasted notes, or web pages into conceptual practice with source citations. The planned tutor grades typed answers, identifies weak topics for review, and works in English and Hindi. The current milestone covers the scaffold, authentication, source intake and storage, and typed API contracts. See the official [Edvinci PS-01 brief](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/1) and the [agent handoff](agent.md).
+GroundTutor turns PDFs, pasted notes, and web pages into conceptual practice in English and Hindi. The study workspace grades typed answers, answers questions about the active source, and opens exact citations at the PDF page or extracted passage. See the official [Edvinci PS-01 brief](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/1) and the [agent handoff](agent.md).
+
+## Project documentation
+
+| Guide | Use it for |
+| --- | --- |
+| [PRD](PRD.md) | Learner requirements, acceptance conditions, and feature readiness |
+| [Architecture](ARCHITECTURE.md) | Components, request flows, and service boundaries |
+| [Code style](CODE_STYLE.md) | Conventions for Python, SQL, TypeScript, and React |
+| [Database](DATABASE.md) | Schema, storage, relationships, and migrations |
+| [Design system](DESIGN%20SYSTEM.md) | Visual tokens, components, and accessible interaction patterns |
+| [Security](SECURITY.md) | Auth, isolation, confidential data, and grounding controls |
+| [Testing](TESTING.md) | Local checks, hosted gates, and browser acceptance |
+
+See [AGENTS.md](AGENTS.md) for the iteration workflow and [agent.md](agent.md) for ownership, recorded verification, and remaining work.
 
 ## Run locally
 
-Use Node.js 20.9 or newer, npm, Python 3.12+, and uv. Run these commands from the repository root. In PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`.
+Use Node.js 22.13 or newer, npm, Python 3.12+, and uv. Run these commands from the repository root. In PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`.
 
 ```powershell
 npm ci
@@ -23,6 +37,12 @@ uv run --directory apps/api uvicorn app.main:app --reload --port 8000
 ```
 
 Open [the web app](http://localhost:3000), [the API health route](http://127.0.0.1:8000/health), or [the API docs](http://127.0.0.1:8000/docs). Health returns `{"status":"ok"}` and verifies FastAPI liveness.
+
+To exercise the workspace, apply the foundation and retrieval migrations, enable anonymous sign-ins, set the Supabase credentials and `META_API_KEY`, and provision the ONNX weights below. Select **Start studying**, import material, choose a topic and question type, and submit an answer. Use **Tutor language** to start an English or Hindi session for the same material. Click a page or paragraph under **Original source evidence** to open it. **Ask the source** uses the active document.
+
+The browser defaults to `http://127.0.0.1:8000`. Set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` or the frontend build environment for a different API origin, and include the frontend's origin in the API's `CORS_ORIGINS`.
+
+Open **Mastery** to review scored topics and start targeted practice. A topic rises to the top after two scores below 60, including numeric zero. Ungraded answers do not count. Use **Delete material** on a selected source to permanently remove the source and its study history.
 
 ```powershell
 npm run lint
@@ -43,16 +63,52 @@ npx supabase@3.6.0 db reset --local
 
 For a new hosted project, apply the migrations with `npx supabase@3.6.0 db push` after linking the correct project, then enable **Allow anonymous sign-ins** under **Authentication → Sign In / Providers**. The repo enables anonymous sign-in for local Supabase in `supabase/config.toml`. Set the project's API origin and publishable key as `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in the ignored `.env`. Use `CORS_ORIGINS` to set a comma-separated list of explicit browser origins.
 
-Clients sign in anonymously through Supabase Auth and send the returned user access token as `Authorization: Bearer <token>` to FastAPI. The publishable key identifies the Supabase project. `GET /auth/session` confirms the learner identity. [Supabase anonymous sign-ins](https://supabase.com/docs/guides/auth/auth-anonymous)
+Clients obtain the public Supabase URL and publishable key from `GET /auth/config`, sign in anonymously through Supabase Auth, and send the learner access token as `Authorization: Bearer <token>` to FastAPI. `GET /auth/session` confirms the learner identity. [Supabase anonymous sign-ins](https://supabase.com/docs/guides/auth/auth-anonymous)
 
 | Routes | Current behavior |
 | --- | --- |
 | `POST /documents` | Creates a pending study source from JSON. Send `title`, `kind`, and `text`, `url` or `content_base64` for PDF. PDFs are stored privately. |
+| `POST /documents/{id}/prepare` | Extracts, embeds, and finds topics for an owned source. The workspace calls it after upload. A failed or interrupted source can be prepared again. |
 | `GET /documents`, `GET /documents/{id}`, `DELETE /documents/{id}` | Lists, reads and deletes owned sources. PDF deletion removes the private object before cascading the database rows. |
-| `GET /documents/{id}/topics`, `GET /mastery`, `GET /reviews` | Returns typed rows owned by the signed-in learner. Early imports have empty derived results until later milestones process them. |
-| `POST /questions`, `POST /attempts`, `POST /ask`, `POST /transcribe` | Validates typed requests and checks ownership, then returns 501 until the relevant tutor service is implemented. |
+| `GET /documents/{id}/topics`, `GET /mastery`, `GET /reviews` | Returns learner-owned rows. Mastery ranks weak topics first and reports source and topic titles, graded and low-score counts, and the weakness flag. Add `document_id` to scope mastery to one owned source. |
+| `GET /documents/{id}/pdf`, `GET /documents/{id}/chunks/{chunk_id}` | Opens the owned private PDF or exact extracted passage. |
+| `POST /questions`, `POST /attempts`, `POST /ask` | Generates a verified question, stores a graded attempt, or returns a cited answer or source refusal. Service errors expose a safe message and stable code. |
+| `POST /transcribe` | Validates the request and checks ownership, then returns 501. |
 
 PDFs are capped at 8 MiB decoded, text at 100,000 characters, and HTTP request bodies at the base64 size for 8 MiB plus 8 KiB for JSON overhead. URL intake records HTTP(S) URLs without fetching them. Use OpenAPI at `/openapi.json` for the exact payloads.
+
+Preparation calls the ingestion service in `apps/api/app/ingestion/`: text-based PDF pages via `pypdf` (physical page numbers), pasted notes (deterministic paragraph numbers), and public articles via Trafilatura behind an SSRF-safe fetcher (public destinations only, pinned connections, redirect/hop caps, 2 MiB streamed cap, paste fallback). Run the offline three-input check from the repo root.
+
+```powershell
+uv run --directory apps/api --locked python -m scripts.check_ingestion
+```
+
+It extracts generated PDF, notes, and article fixtures twice each, verifies the exact chunk rows the next phase will consume, and prints them as JSON.
+
+## Retrieval and topics
+
+The API windows ingestion units with the pinned E5 tokenizer (500 tokens, 50 overlap, pages never joined), embeds them with multilingual E5 Small ONNX, retrieves with scoped lexical plus pgvector cosine search fused by RRF, and extracts Spark topics with verbatim evidence. Provision the weights once (470 MB download, git-ignored; x86-64 with AVX2):
+
+```powershell
+uv run --directory apps/api python -m scripts.provision_e5_onnx
+```
+
+Weights land in `apps/api/.onnx/e5-small` (override with `E5_ONNX_DIR`). Source: `intfloat/multilingual-e5-small` at revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`; the loader verifies sizes and SHA-256 digests. Run the gates from the repo root:
+
+```powershell
+uv run --directory apps/api python -m scripts.check_chunking
+uv run --directory apps/api python -m scripts.check_e5_onnx
+uv run --directory apps/api python -m scripts.check_retrieval
+uv run --directory apps/api python -m scripts.check_retrieval_isolation
+uv run --directory apps/api python -m scripts.check_topics
+uv run --directory apps/api python -m scripts.check_questions
+uv run --directory apps/api python -m scripts.check_grading
+uv run --directory apps/api python -m scripts.check_qa
+```
+
+`check_questions` verifies the question service on disposable fixtures (cross-owner denial, clean abstention, atomic rubric store, rubric privacy over REST) and, with `META_API_KEY`, generates all four kinds live in English and Hindi. `check_grading` verifies scoring, null-score persistence, stale-evidence failure, cross-user denial, and attempt privacy, then grades five hand-labeled answers plus injection-only and Hindi answers live. `check_qa` verifies active-document scoping and refusal projection, then matches supported EN/HI answers and unrelated, similar, and instruction-only refusals live.
+
+Provision the E5 artifacts for `check_chunking`, `check_e5_onnx`, `check_retrieval`, and the live phase of `check_qa`. `check_topics` needs `META_API_KEY` and uses an in-memory fixture. The hosted gates use a migrated test project and create disposable fixtures. See [Testing](TESTING.md#model-and-hosted-gates) for each gate's dependencies, including which phases need Spark.
 
 Run the hosted isolation gate from the repo root with the test project's API settings and Session pooler `DATABASE_URL` in `.env`.
 
@@ -80,7 +136,8 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 
 - **Supabase** hosts PostgreSQL, anonymous auth, private study material, and the versioned RLS schema.
 - **Vercel** uses the Next.js framework and project root `apps/web`. Keep the npm lockfile at the monorepo root. The [GroundTutor project](https://vercel.com/lakshyarora14-4128s-projects/groundtutor-ai/settings/build-and-deployment) is configured for a later deployment.
-- **Render** is the selected API host. The [GroundTutor project](https://dashboard.render.com/project/prj-dce246e1egvs738v906g) has a Production environment. When deploying from Git, create a Docker Web Service with root `apps/api`, Dockerfile path `./Dockerfile`, Docker build context `.`, and health check path `/health`. The container binds to `PORT`. Put backend secrets in the Render service environment.
+- **Render** is the selected API host. The [GroundTutor project](https://dashboard.render.com/project/prj-dce246e1egvs738v906g) has a Production environment. When deploying from Git, create a Docker Web Service with root `apps/api`, Dockerfile path `./Dockerfile`, Docker build context `.`, and health check path `/health`. The image downloads and verifies the pinned ONNX files at build time. Put the backend secrets in the service environment and set `CORS_ORIGINS` to the production web origin. Deploy the web app with `NEXT_PUBLIC_API_URL` set to the API's public HTTPS URL.
+- Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
 
 ## First-hour verification
 
@@ -91,4 +148,4 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 
 ## AI assistance
 
-The scaffolding and initial smoke scripts were written with Codex. The tutor will use Meta Muse Spark to generate questions and feedback from learner-provided evidence once the retrieval and tutor milestones are implemented.
+Codex built the scaffolding, workspace, and integration routes. Muse Code built the ingestion, retrieval, and model services. GroundTutor uses Meta Muse Spark to find topics, generate and verify questions, grade answers, and answer questions from the learner's source.

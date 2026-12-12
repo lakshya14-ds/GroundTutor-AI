@@ -1,0 +1,64 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import dynamic from "next/dynamic";
+import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import ErrorNotice from "./error-notice";
+import type { Mastery, TutorApi } from "./tutor-api";
+
+const MasteryChart = dynamic(() => import("./mastery-chart"), { ssr: false });
+const pageSize = 8;
+
+export default function MasteryDashboard({ api, learnerId, onPractice }: {
+  api: TutorApi;
+  learnerId: string;
+  onPractice: (topic: Mastery) => void;
+}) {
+  const [page, setPage] = useState(0);
+  const mastery = useQuery({
+    queryKey: ["learner", learnerId, "mastery", "page", page],
+    queryFn: ({ signal }) => api.get<Mastery[]>(`/mastery?limit=${pageSize + 1}&offset=${page * pageSize}`, signal),
+  });
+  const rows = mastery.data?.slice(0, pageSize) ?? [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>Mastery</CardTitle>
+        <CardDescription>Topics move up for practice after two scores below 60. Only scored answers count.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {mastery.isPending && <p role="status">Loading mastery…</p>}
+        <ErrorNotice error={mastery.error} />
+        {mastery.isError && <Button variant="outline" className="self-start" onClick={() => mastery.refetch()}>Reload mastery</Button>}
+        {mastery.isSuccess && rows.length === 0 &&
+          <p className="text-sm text-muted-foreground">{page ? "There are no topics on this page." : "Complete a graded answer to see your topics here."}</p>}
+        {rows.length > 0 && <>
+          <MasteryChart rows={rows} />
+          <ol className="grid gap-2">
+            {rows.map((row, index) => (
+              <li key={row.topic_id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-muted-foreground" aria-hidden="true">{index + 1}</span>
+                    <span className="font-medium wrap-anywhere">{row.topic_title}</span>
+                    {row.is_weak && <Badge variant="secondary">Needs practice</Badge>}
+                  </div>
+                  <p className="text-sm text-muted-foreground wrap-anywhere">{row.document_title} · {row.low_score_count} of {row.graded_attempt_count} below 60</p>
+                </div>
+                <Button size="sm" variant={row.is_weak ? "default" : "outline"}
+                  aria-label={`Practice ${row.topic_title}`} onClick={() => onPractice(row)}>Practice topic</Button>
+              </li>
+            ))}
+          </ol>
+        </>}
+        {(page > 0 || (mastery.data?.length ?? 0) > pageSize) && <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous topics</Button>
+          <Button size="sm" variant="outline" disabled={(mastery.data?.length ?? 0) <= pageSize} onClick={() => setPage(page + 1)}>Next topics</Button>
+        </div>}
+      </CardContent>
+    </Card>
+  );
+}

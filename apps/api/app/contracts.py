@@ -78,6 +78,17 @@ class Session(BaseModel):
     is_anonymous: bool
 
 
+class AuthConfig(BaseModel):
+    supabase_url: str
+    supabase_publishable_key: str
+
+
+class SourceChunk(BaseModel):
+    id: UUID
+    content: str
+    paragraph_number: int | None
+
+
 class Topic(BaseModel):
     id: UUID
     document_id: UUID
@@ -87,7 +98,10 @@ class Topic(BaseModel):
 class Mastery(BaseModel):
     topic_id: UUID
     document_id: UUID
+    topic_title: str
+    document_title: str
     low_score_count: int
+    graded_attempt_count: int
     is_weak: bool
     updated_at: datetime
 
@@ -159,3 +173,12 @@ class Transcript(BaseModel):
 
 class FeatureUnavailable(BaseModel):
     detail: str
+
+
+class TutorErrorDetail(BaseModel):
+    code: str
+    message: str
+
+
+class TutorError(BaseModel):
+    detail: TutorErrorDetail
