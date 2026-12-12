@@ -19,7 +19,7 @@ GroundTutor helps a student turn their own study material into conceptual practi
 | Study in English or Hindi | Use either language for tutoring, including Hindi tutoring against an English source, and preserve original quotes. | Language selection is wired. |
 | Revisit weak topics | Flag a topic after two scores below 60, exclude null scores from mastery, and offer targeted practice and a mastery view. | Graded attempts update mastery transactionally. The dashboard and topic selector prioritize weak topics. |
 | Delete material | Let learners delete their own sources, PDFs, and all derived data. Verify that a peer cannot delete them. | The workspace confirms permanent deletion and clears the source and its mastery from the library. |
-| Use the public app | Complete the core journey in an incognito session on desktop and mobile. | Local browser milestone recorded. Public end-to-end verification is pending. |
+| Use the public app | Complete the core journey in an incognito session on desktop and mobile. | Public deployment (`26d8510`) verified on Vercel and Render for notes, scan photo review, adaptive difficulty, citations, Q&A refusal, Mastery, deletion, and voice controls UI. |
 
 ## Product boundaries
 
