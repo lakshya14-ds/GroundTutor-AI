@@ -1,9 +1,8 @@
 """Pinned multilingual E5 Small ONNX artifact records.
 
-Source: ``intfloat/multilingual-e5-small`` at the pinned revision below. Only
-``onnx/model.onnx``, ``tokenizer.json``, ``tokenizer_config.json``, and
-``config.json`` are provisioned (see ``scripts/provision_e5_onnx.py``); the
-470 MB weights stay in the git-ignored ``.onnx`` directory, never in Git.
+The full-precision model and tokenizer are pinned to intfloat. The Docker
+deployment uses a pinned quantized export of the same model from Xenova.
+Provisioned files stay in the ignored ``.onnx`` directory.
 CPU requirement: x86-64 with AVX2 for the prebuilt ONNX Runtime wheels.
 """
 
@@ -17,6 +16,9 @@ from app.retrieval.errors import RetrievalError
 
 REPO = "intfloat/multilingual-e5-small"
 REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+QUANTIZED_REPO = "Xenova/multilingual-e5-small"
+QUANTIZED_REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
+QUANTIZED_FILENAME = "model_quantized.onnx"
 
 EXPECTED_FILES = {
     "model.onnx": {
@@ -52,13 +54,30 @@ def artifacts_dir() -> Path:
     override = os.getenv("E5_ONNX_DIR")
     if override:
         return Path(override)
-    return Path(__file__).resolve().parents[2] / ".onnx" / "e5-small"
+    folder = "e5-small-quantized" if model_filename() == QUANTIZED_FILENAME else "e5-small"
+    return Path(__file__).resolve().parents[2] / ".onnx" / folder
+
+
+def model_filename() -> str:
+    return QUANTIZED_FILENAME if os.getenv("E5_ONNX_QUANTIZED") == "1" else "model.onnx"
+
+
+def expected_files() -> dict:
+    if model_filename() != QUANTIZED_FILENAME:
+        return EXPECTED_FILES
+    return {
+        **{name: info for name, info in EXPECTED_FILES.items() if name != "model.onnx"},
+        QUANTIZED_FILENAME: {
+            "bytes": 118308185,
+            "sha256": "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
+        },
+    }
 
 
 def verify_artifacts(directory: Path | None = None) -> Path:
     """Verify pinned sizes and digests; return the directory or raise."""
     resolved = Path(directory) if directory is not None else artifacts_dir()
-    for name, expected in EXPECTED_FILES.items():
+    for name, expected in expected_files().items():
         path = resolved / name
         if not path.is_file():
             raise RetrievalError("model_unavailable", _MISSING_MESSAGE)

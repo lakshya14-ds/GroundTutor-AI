@@ -22,7 +22,12 @@ import onnxruntime as ort
 from tokenizers import Tokenizer
 
 from app.retrieval.chunking import E5_INPUT_LIMIT
-from app.retrieval.e5_artifacts import artifacts_dir, verify_artifacts
+from app.retrieval.e5_artifacts import (
+    QUANTIZED_FILENAME,
+    artifacts_dir,
+    model_filename,
+    verify_artifacts,
+)
 from app.retrieval.errors import RetrievalError
 from app.retrieval.tokenizer import load_tokenizer as _load_tokenizer
 
@@ -95,6 +100,10 @@ def _load_session(model_path: Path) -> ort.InferenceSession:
     if session is None:
         options = ort.SessionOptions()
         options.log_severity_level = 3
+        if model_path.name == QUANTIZED_FILENAME:
+            options.intra_op_num_threads = 1
+            options.inter_op_num_threads = 1
+            options.enable_cpu_mem_arena = False
         try:
             session = ort.InferenceSession(
                 str(model_path), sess_options=options, providers=["CPUExecutionProvider"]
@@ -116,11 +125,16 @@ class E5OnnxEncoder:
         self,
         *,
         directory: Path | None = None,
-        batch_size: int = EMBED_BATCH_SIZE,
+        batch_size: int | None = None,
     ) -> None:
+        model = model_filename()
+        if batch_size is None:
+            # Dynamic quantization uses a shared activation range for a batch.
+            batch_size = 1 if model == QUANTIZED_FILENAME else EMBED_BATCH_SIZE
         if batch_size < 1:
             raise ValueError("batch_size must be positive")
         self.directory = verify_artifacts(directory or artifacts_dir())
+        self.model_path = self.directory / model
         self.batch_size = batch_size
         self._session: ort.InferenceSession | None = None
         self._tokenizer: Tokenizer | None = None
@@ -130,7 +144,7 @@ class E5OnnxEncoder:
     def session(self) -> ort.InferenceSession:
         """Load the ONNX session once per process."""
         if self._session is None:
-            session = _load_session(self.directory / "model.onnx")
+            session = _load_session(self.model_path)
             outputs = session.get_outputs()
             if len(outputs) != 1:
                 raise RetrievalError(

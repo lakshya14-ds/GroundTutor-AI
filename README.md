@@ -135,8 +135,8 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 ## Hosting setup
 
 - **Supabase** hosts PostgreSQL, anonymous auth, private study material, and the versioned RLS schema.
-- **Vercel** uses the Next.js framework and project root `apps/web`. Keep the npm lockfile at the monorepo root. The [GroundTutor project](https://vercel.com/lakshyarora14-4128s-projects/groundtutor-ai/settings/build-and-deployment) is configured for a later deployment.
-- **Render** is the selected API host. The [GroundTutor project](https://dashboard.render.com/project/prj-dce246e1egvs738v906g) has a Production environment. When deploying from Git, create a Docker Web Service with root `apps/api`, Dockerfile path `./Dockerfile`, Docker build context `.`, and health check path `/health`. The image downloads and verifies the pinned ONNX files at build time. Put the backend secrets in the service environment and set `CORS_ORIGINS` to the production web origin. Deploy the web app with `NEXT_PUBLIC_API_URL` set to the API's public HTTPS URL.
+- **Vercel** serves the [public frontend](https://project-3treb.vercel.app). It uses Next.js, project root `apps/web`, and the monorepo npm lockfile. Store `NEXT_PUBLIC_API_URL` as a production **Config** variable and redeploy when it changes.
+- **Render** serves the [API](https://groundtutor-ai-api.onrender.com) from Docker root `apps/api`, with health check `/health`. The image provisions the pinned 118 MB quantized multilingual E5 Small model and the intfloat tokenizer at build time. Backend credentials belong in the Render environment. Set `CORS_ORIGINS` to the Vercel production origin.
 - Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
 
 ## First-hour verification

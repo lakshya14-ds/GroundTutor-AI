@@ -30,6 +30,6 @@ GroundTutor is a monorepo with a Next.js web app, a FastAPI service, and a Supab
 
 ## Runtime and operations
 
-- Supabase is the data and identity host. Vercel and Render are the selected web and API hosts. The Docker build provisions the pinned ONNX assets. The API host needs server-side database and model credentials.
+- Supabase is the data and identity host. Vercel and Render serve the web and API. The Render Docker image provisions a pinned, quantized export of multilingual E5 Small, with a small embedding batch and one ONNX worker thread to fit the free instance. The API host needs server-side database and model credentials.
 - `GET /health` reports API liveness. Use the separate database, model, and browser gates in [Testing](TESTING.md) to verify dependencies and workflows.
 - Treat [Pydantic contracts](apps/api/app/contracts.py) and the running API's `/openapi.json` as the wire contract. Treat [versioned migrations](supabase/migrations/) as the schema contract. See [agent.md](agent.md) for the current integration status and ownership.

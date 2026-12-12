@@ -13,7 +13,13 @@ Needs provisioned artifacts. Run from the repo root::
 import math
 import time
 
-from app.retrieval.e5_artifacts import REVISION, verify_artifacts
+from app.retrieval.e5_artifacts import (
+    QUANTIZED_FILENAME,
+    QUANTIZED_REVISION,
+    REVISION,
+    model_filename,
+    verify_artifacts,
+)
 from app.retrieval.embeddings import MAX_QUERY_TOKENS, E5OnnxEncoder
 from app.retrieval.errors import RetrievalError
 
@@ -37,11 +43,13 @@ def cosine(left, right):
 
 def main() -> None:
     directory = verify_artifacts()
-    encoder = E5OnnxEncoder(directory=directory, batch_size=2)
+    compact = model_filename() == QUANTIZED_FILENAME
+    encoder = E5OnnxEncoder(directory=directory, batch_size=None if compact else 2)
     assert encoder.pooled_in_graph() is False, "expected token states from the graph"
     probe = encoder.tokenizer.encode("passage: x", add_special_tokens=True)
     base = encoder.tokenizer.encode("x", add_special_tokens=True)
-    print(f"revision: {REVISION[:12]}... pooled-in-graph: False")
+    revision = QUANTIZED_REVISION if compact else REVISION
+    print(f"revision: {revision[:12]}... pooled-in-graph: False")
     print(f"prefix cost: {len(probe.ids) - len(base.ids)} tokens; specials included in 512")
 
     started = time.monotonic()
