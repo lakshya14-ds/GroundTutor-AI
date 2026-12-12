@@ -42,6 +42,7 @@ from app.ocr import (
 from app.qa import MetaSparkQAClient, QAError
 from app.questions import MetaSparkQuestionClient, QuestionError
 from app.retrieval.chunking import build_windows
+from app.retrieval.e5_artifacts import artifacts_dir, model_filename
 from app.retrieval.embeddings import E5OnnxEncoder
 from app.retrieval.errors import RetrievalError
 from app.retrieval.tokenizer import E5WindowTokenizer
@@ -91,6 +92,17 @@ def get_encoder() -> E5OnnxEncoder:
 @cache
 def window_tokenizer() -> E5WindowTokenizer:
     return E5WindowTokenizer(directory=get_encoder().directory)
+
+
+def warm_encoder() -> None:
+    """Warm E5 ONNX weights in the background when present so first Q&A/import avoids cold load."""
+    try:
+        root = artifacts_dir()
+        if (root / model_filename()).is_file():
+            get_encoder()
+    except (OSError, RetrievalError):
+        # Leave cold load error reporting to the active request path when preparation/Q&A runs.
+        return
 
 
 def _guard_idle(db: psycopg.Connection, document_id: UUID) -> None:

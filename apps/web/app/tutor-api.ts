@@ -64,22 +64,43 @@ export type SourceChunk = { id: string; paragraph_number: number; content: strin
 export type AuthConfig = { supabase_url: string; supabase_publishable_key: string };
 export type Transcript = { text: string };
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function request(path: string, init: RequestInit = {}) {
   let response: Response;
   try {
     response = await fetch(`${apiOrigin}${path}`, { cache: "no-store", ...init });
   } catch (error) {
     if (init.signal?.aborted) throw error;
-    throw new Error("Could not connect to GroundTutor. Check your connection and try again.");
+    throw new ApiError("Could not connect to GroundTutor. Check your connection and try again.", 0);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const detail = body?.detail;
     let message = "Something went wrong. Try again.";
-    if (typeof detail === "string") message = detail;
-    else if (typeof detail?.message === "string") message = detail.message;
-    else if (response.status === 422) message = "Check the fields and try again.";
-    throw new Error(message);
+    let code: string | undefined;
+    if (response.status === 401) {
+      message = "Your study session expired. Reconnect or reload to continue.";
+      code = "session_expired";
+    } else if (typeof detail === "string") {
+      message = detail;
+    } else if (typeof detail?.message === "string") {
+      message = detail.message;
+      if (typeof detail?.code === "string") code = detail.code;
+    } else if (response.status === 422) {
+      message = "Check the fields and try again.";
+    }
+    throw new ApiError(message, response.status, code);
   }
   return response;
 }
@@ -90,11 +111,29 @@ export async function authConfig(signal: AbortSignal): Promise<AuthConfig> {
 
 export function tutorApi(auth: SupabaseClient) {
   async function authorized(path: string, signal?: AbortSignal, body?: object, method?: string) {
+    const runWithToken = (accessToken: string) => {
+      const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
+      if (body) headers["Content-Type"] = "application/json";
+      return request(path, {
+        method: method ?? (body ? "POST" : "GET"),
+        headers,
+        signal,
+        body: body && JSON.stringify(body),
+      });
+    };
     const { data: { session } } = await auth.auth.getSession();
-    if (!session) throw new Error("Your study session expired. Reload the page to reconnect.");
-    const headers: Record<string, string> = { Authorization: `Bearer ${session.access_token}` };
-    if (body) headers["Content-Type"] = "application/json";
-    return request(path, { method: method ?? (body ? "POST" : "GET"), headers, signal, body: body && JSON.stringify(body) });
+    if (!session) throw new ApiError("Your study session expired. Reload or reconnect to continue.", 401, "session_expired");
+    try {
+      return await runWithToken(session.access_token);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        const refreshed = await auth.auth.refreshSession();
+        if (refreshed.data.session?.access_token) {
+          return await runWithToken(refreshed.data.session.access_token);
+        }
+      }
+      throw error;
+    }
   }
 
   return {

@@ -2,7 +2,7 @@
 
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,7 @@ function Connect() {
   const config = useQuery({ queryKey: ["auth-config"], queryFn: ({ signal }) => authConfig(signal), staleTime: Infinity });
   if (config.data) return <StudyAccess config={config.data} />;
   return (
-    <main className="welcome">
+    <main id="main-content" tabIndex={-1} className="welcome">
       {config.isPending ? <p role="status">Connecting to your workspace…</p> :
         <><ErrorNotice error={config.error} /><Button onClick={() => config.refetch()}>Reconnect</Button></>}
     </main>
@@ -74,7 +74,7 @@ function StudyAccess({ config }: { config: AuthConfig }) {
 
   if (session) return <Library key={session.user.id} auth={auth} learnerId={session.user.id} />;
   return (
-    <main className="welcome">
+    <main id="main-content" tabIndex={-1} className="welcome">
       <span className="brand-icon brand-icon-large" aria-hidden="true">G</span>
       <h1>Study from your own material</h1>
       <p className="max-w-md text-muted-foreground">
@@ -102,34 +102,90 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
     launch: number;
   }>();
   const [libraryMessage, setLibraryMessage] = useState("");
+  const libraryHeadingRef = useRef<HTMLHeadingElement>(null);
+  const studyHeadingRef = useRef<HTMLHeadingElement>(null);
+  const pendingFocusRef = useRef<"study" | "library" | null>(null);
   const libraryKey = ["learner", learnerId, "documents"];
-  const dueReviews = useQuery({
+  const reconnect = () => {
+    void auth.auth.signOut();
+  };
+
+  const reviewsSummary = useQuery({
+    queryKey: ["learner", learnerId, "reviews", "summary"],
+    queryFn: ({ signal }) => api.get<Review[]>("/reviews?limit=51&offset=0", signal),
+    staleTime: 10_000,
+  });
+  const hasOverflowReviews = (reviewsSummary.data?.length ?? 0) > 50;
+  const dueReviewsOverflow = useQuery({
     queryKey: ["learner", learnerId, "reviews", "count"],
     queryFn: ({ signal }) => api.get<Review[]>("/reviews?due_only=true&limit=51&offset=0", signal),
+    enabled: hasOverflowReviews,
+    staleTime: 10_000,
   });
-  const dueCountLabel = dueReviews.data
-    ? (dueReviews.data.length > 50 ? "50+" : String(dueReviews.data.length))
-    : null;
+  const dueCountLabel = hasOverflowReviews
+    ? (dueReviewsOverflow.data
+        ? (dueReviewsOverflow.data.length > 50 ? "50+" : String(dueReviewsOverflow.data.length))
+        : null)
+    : (reviewsSummary.data
+        ? String(reviewsSummary.data.filter((row) => row.is_due).length)
+        : null);
+
   const documents = useQuery({
     queryKey: [...libraryKey, "page", page],
     queryFn: ({ signal }) => api.get<StudyDocument[]>(`/documents?limit=${pageSize + 1}&offset=${page * pageSize}`, signal),
+    staleTime: 10_000,
   });
   const activeId = selectedId ?? documents.data?.[0]?.id;
+  const listedDoc = documents.data?.find((item) => item.id === activeId);
   const current = useQuery({
     queryKey: [...libraryKey, activeId],
     queryFn: ({ signal }) => api.get<StudyDocument>(`/documents/${activeId}`, signal),
-    enabled: !!activeId,
+    initialData: listedDoc,
+    enabled: !!activeId && (!listedDoc || listedDoc.status === "processing"),
     refetchInterval: (query) => query.state.data?.status === "processing" ? 3000 : false,
+    staleTime: 10_000,
   });
   const prepare = useMutation({
     mutationFn: (id: string) => api.post<StudyDocument>(`/documents/${id}/prepare`),
-    onSuccess: (document) => { queries.setQueryData([...libraryKey, document.id], document); },
-    onSettled: () => { void queries.invalidateQueries({ queryKey: libraryKey }); },
+    onSuccess: (prepared) => {
+      queries.setQueryData([...libraryKey, prepared.id], prepared);
+      queries.setQueriesData<StudyDocument[]>({ queryKey: [...libraryKey, "page"] }, (rows) =>
+        rows?.map((row) => row.id === prepared.id ? prepared : row),
+      );
+      void queries.invalidateQueries({ queryKey: [...libraryKey, "page"] });
+    },
+    onError: () => {
+      void queries.invalidateQueries({ queryKey: [...libraryKey, "page"] });
+    },
   });
-  const importing = current.data?.id === prepare.variables && prepare.isPending;
+  const document = listedDoc && listedDoc.status !== "processing" && (!current.data || current.data.id !== listedDoc.id)
+    ? listedDoc
+    : current.data;
+  const importing = document?.id === prepare.variables && prepare.isPending;
   const visible = documents.data?.slice(0, pageSize) ?? [];
-  const document = current.data;
   const [language, setLanguage] = useState<"en" | "hi">("en");
+
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    if (target === "study" && view === "study") {
+      if (studyHeadingRef.current) {
+        pendingFocusRef.current = null;
+        studyHeadingRef.current.focus();
+      } else if (!activeId && documents.isSuccess) {
+        pendingFocusRef.current = null;
+        libraryHeadingRef.current?.focus();
+      }
+    } else if (target === "library" && view === "study") {
+      pendingFocusRef.current = null;
+      const fallbackInput = window.document.getElementById("material-kind");
+      if (!activeId && fallbackInput instanceof HTMLElement) {
+        fallbackInput.focus();
+      } else {
+        libraryHeadingRef.current?.focus();
+      }
+    }
+  }, [view, document?.id, activeId, documents.isSuccess]);
 
   async function removeFromLibrary(documentId: string) {
     const pages = { queryKey: [...libraryKey, "page"] };
@@ -142,13 +198,14 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
     setPracticeTarget((target) => target?.documentId === documentId ? undefined : target);
     setPage(0);
     setLibraryMessage("Material deleted.");
+    pendingFocusRef.current = "library";
     void queries.invalidateQueries(pages);
     void queries.invalidateQueries({ queryKey: ["learner", learnerId, "mastery"] });
     void queries.invalidateQueries({ queryKey: ["learner", learnerId, "reviews"] });
   }
 
   return (
-    <main className="workspace">
+    <main id="main-content" tabIndex={-1} className="workspace">
       <div className="workspace-heading">
         <div><h1>Your study desk</h1><p>Practice with answers grounded in your material.</p></div>
         <Field className="language-field">
@@ -159,10 +216,10 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
         </Field>
       </div>
       <nav className="mb-5 flex flex-wrap gap-2" aria-label="Workspace view">
-        <Button variant={view === "study" ? "default" : "outline"} aria-pressed={view === "study"} onClick={() => setView("study")}>
+        <Button variant={view === "study" ? "default" : "outline"} className="min-h-9" aria-pressed={view === "study"} onClick={() => setView("study")}>
           Study desk
         </Button>
-        <Button variant={view === "reviews" ? "default" : "outline"} aria-pressed={view === "reviews"} onClick={() => setView("reviews")}>
+        <Button variant={view === "reviews" ? "default" : "outline"} className="min-h-9" aria-pressed={view === "reviews"} onClick={() => setView("reviews")}>
           <span>Due reviews</span>
           {dueCountLabel !== null && (
             <Badge variant={view === "reviews" ? "secondary" : "outline"} className="ml-1.5">
@@ -170,7 +227,7 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
             </Badge>
           )}
         </Button>
-        <Button variant={view === "mastery" ? "default" : "outline"} aria-pressed={view === "mastery"} onClick={() => setView("mastery")}>
+        <Button variant={view === "mastery" ? "default" : "outline"} className="min-h-9" aria-pressed={view === "mastery"} onClick={() => setView("mastery")}>
           Mastery
         </Button>
       </nav>
@@ -179,7 +236,13 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
         <DueReviews
           api={api}
           learnerId={learnerId}
+          summaryData={reviewsSummary.data}
+          summaryPending={reviewsSummary.isPending}
+          summaryError={reviewsSummary.error}
+          onRetrySummary={() => void reviewsSummary.refetch()}
+          onReconnect={reconnect}
           onStartReview={(review) => {
+            pendingFocusRef.current = "study";
             setSelectedId(review.document_id);
             setPracticeTarget((previous) => ({
               documentId: review.document_id,
@@ -190,6 +253,7 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
             setView("study");
           }}
           onReturnToStudy={() => {
+            pendingFocusRef.current = "study";
             setPracticeTarget((previous) =>
               previous ? { ...previous, mode: "practice" } : undefined,
             );
@@ -197,7 +261,8 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
           }}
         />
       )}
-      {view === "mastery" && <MasteryDashboard api={api} learnerId={learnerId} onPractice={(topic) => {
+      {view === "mastery" && <MasteryDashboard api={api} learnerId={learnerId} onReconnect={reconnect} onPractice={(topic) => {
+        pendingFocusRef.current = "study";
         setSelectedId(topic.document_id);
         setPracticeTarget((previous) => ({
           documentId: topic.document_id,
@@ -210,18 +275,21 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
       <div className={cn("workspace-grid", view !== "study" && "hidden!")}>
         <Card className="library">
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-            <CardTitle role="heading" aria-level={2}>Your material</CardTitle>
-            {visible.length > 0 && <Button variant="outline" size="sm" aria-expanded={showImport} onClick={() => setShowImport(!showImport)}>
+            <CardTitle ref={libraryHeadingRef} id="library-heading" tabIndex={-1} role="heading" aria-level={2} className="outline-none">Your material</CardTitle>
+            {visible.length > 0 && <Button variant="outline" size="sm" className="min-h-9" aria-expanded={showImport} onClick={() => setShowImport(!showImport)}>
               {showImport ? "Close import" : "Add material"}
             </Button>}
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             {documents.isPending && <p role="status">Loading your material…</p>}
-            <ErrorNotice error={documents.error} />
-            {documents.isError && <Button variant="outline" onClick={() => documents.refetch()}>Reload library</Button>}
+            <ErrorNotice error={documents.error} onReconnect={reconnect} />
+            {documents.isError && <Button variant="outline" className="min-h-9 self-start" onClick={() => documents.refetch()}>Reload library</Button>}
             {(showImport || (documents.isSuccess && !visible.length && page === 0)) &&
-              <ImportForm api={api} onImported={(added) => {
+              <ImportForm api={api} onReconnect={reconnect} onImported={(added) => {
                 queries.setQueryData([...libraryKey, added.id], added);
+                queries.setQueriesData<StudyDocument[]>({ queryKey: [...libraryKey, "page", 0] }, (rows) =>
+                  rows ? [added, ...rows.filter((row) => row.id !== added.id)] : [added],
+                );
                 setSelectedId(added.id);
                 setPage(0);
                 setShowImport(false);
@@ -246,9 +314,9 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
           </CardContent>
         </Card>
         <div className="study-column">
-          <ErrorNotice error={current.error} />
-          {current.isError && <Button variant="outline" onClick={() => current.refetch()}>Reload material</Button>}
-          {activeId && current.isPending && <p role="status">Opening material…</p>}
+          <ErrorNotice error={current.error} onReconnect={reconnect} />
+          {current.isError && <Button variant="outline" className="min-h-9 self-start" onClick={() => current.refetch()}>Reload material</Button>}
+          {activeId && !document && current.isPending && <p role="status">Opening material…</p>}
           {!activeId && documents.isSuccess && <Card className="workspace-empty">
             <CardHeader>
               <CardTitle role="heading" aria-level={2}>Add your first source</CardTitle>
@@ -262,14 +330,14 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
                 <span className="text-sm text-muted-foreground">{states[document.status]}</span>
                 <div className="ml-auto"><DeleteMaterial key={document.id} api={api} document={document} onDeleted={removeFromLibrary} /></div>
               </div>
-              <CardTitle role="heading" aria-level={2} className="document-title">{document.title}</CardTitle>
+              <CardTitle ref={studyHeadingRef} id="study-document-heading" tabIndex={-1} role="heading" aria-level={2} className="document-title outline-none">{document.title}</CardTitle>
             </CardHeader>
             {document.status !== "ready" && document.status !== "needs_review" && <CardContent className="flex flex-col items-start gap-3">
               {importing ? <p role="status">Reading your material and finding study topics. This can take a minute.</p> :
-                <Button disabled={prepare.isPending} onClick={() => prepare.mutate(document.id)}>
+                <Button className="min-h-10" disabled={prepare.isPending} onClick={() => prepare.mutate(document.id)}>
                   {document.status === "pending" ? "Prepare material" : document.status === "failed" ? "Retry preparation" : "Check or resume preparation"}
                 </Button>}
-              {document.id === prepare.variables && <ErrorNotice error={prepare.error} />}
+              {document.id === prepare.variables && <ErrorNotice error={prepare.error} onReconnect={reconnect} />}
             </CardContent>}
             {document.status === "needs_review" &&
               <ReviewPanel api={api} learnerId={learnerId} document={document}
@@ -282,6 +350,8 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
                 language={language}
                 learnerId={learnerId}
                 api={api}
+                reviewsSummary={reviewsSummary.data}
+                onReconnect={reconnect}
                 preferredTopicId={practiceTarget?.documentId === document.id ? practiceTarget.topicId : undefined}
                 initialQuestionMode={practiceTarget?.documentId === document.id ? practiceTarget.mode : "practice"}
                 onOpenReviews={() => setView("reviews")}
@@ -298,7 +368,17 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
   );
 }
 
-function ImportForm({ api, onImported, preparing }: { api: TutorApi; onImported: (document: StudyDocument) => void; preparing: boolean }) {
+function ImportForm({
+  api,
+  onImported,
+  preparing,
+  onReconnect,
+}: {
+  api: TutorApi;
+  onImported: (document: StudyDocument) => void;
+  preparing: boolean;
+  onReconnect?: () => void;
+}) {
   const [kind, setKind] = useState<ImportKind>("text");
   const upload = useMutation({
     mutationFn: async (form: FormData) => {
@@ -322,7 +402,7 @@ function ImportForm({ api, onImported, preparing }: { api: TutorApi; onImported:
   });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    upload.mutate(new FormData(event.currentTarget));
+    if (!upload.isPending) upload.mutate(new FormData(event.currentTarget));
   }
 
   return (
@@ -330,7 +410,10 @@ function ImportForm({ api, onImported, preparing }: { api: TutorApi; onImported:
       <fieldset disabled={upload.isPending || preparing}>
         <FieldGroup className="gap-4">
           <Field><FieldLabel htmlFor="material-kind">Source type</FieldLabel>
-            <select id="material-kind" value={kind} onChange={(event) => setKind(event.target.value as ImportKind)}>
+            <select id="material-kind" value={kind} onChange={(event) => {
+              setKind(event.target.value as ImportKind);
+              if (upload.error) upload.reset();
+            }}>
               {Object.entries(importKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </Field>
@@ -349,8 +432,8 @@ function ImportForm({ api, onImported, preparing }: { api: TutorApi; onImported:
           {kind === "photo" && <Field><FieldLabel htmlFor="source-photo">Handwritten photo, PNG, JPEG, or WebP (up to 8 MiB)</FieldLabel>
             <Input id="source-photo" name="photo" type="file" accept="image/png,image/jpeg,image/webp" required />
           </Field>}
-          <Button type="submit">{upload.isPending ? "Uploading…" : "Import material"}</Button>
-          <ErrorNotice error={upload.error} />
+          <Button type="submit" className="min-h-10">{upload.isPending ? "Uploading…" : "Import material"}</Button>
+          <ErrorNotice error={upload.error} onReconnect={onReconnect} />
         </FieldGroup>
       </fieldset>
     </form>

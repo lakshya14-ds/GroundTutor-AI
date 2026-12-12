@@ -13,15 +13,17 @@ const MasteryChart = dynamic(() => import("./mastery-chart"), { ssr: false });
 const pageSize = 8;
 const difficulties = { easy: "Easy", medium: "Medium", hard: "Hard" } satisfies Record<Difficulty, string>;
 
-export default function MasteryDashboard({ api, learnerId, onPractice }: {
+export default function MasteryDashboard({ api, learnerId, onPractice, onReconnect }: {
   api: TutorApi;
   learnerId: string;
   onPractice: (topic: Mastery) => void;
+  onReconnect?: () => void;
 }) {
   const [page, setPage] = useState(0);
   const mastery = useQuery({
     queryKey: ["learner", learnerId, "mastery", "page", page],
     queryFn: ({ signal }) => api.get<Mastery[]>(`/mastery?limit=${pageSize + 1}&offset=${page * pageSize}`, signal),
+    staleTime: 10_000,
   });
   const rows = mastery.data?.slice(0, pageSize) ?? [];
   return (
@@ -32,15 +34,15 @@ export default function MasteryDashboard({ api, learnerId, onPractice }: {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {mastery.isPending && <p role="status">Loading mastery…</p>}
-        <ErrorNotice error={mastery.error} />
-        {mastery.isError && <Button variant="outline" className="self-start" onClick={() => mastery.refetch()}>Reload mastery</Button>}
+        <ErrorNotice error={mastery.error} onReconnect={onReconnect} />
+        {mastery.isError && <Button variant="outline" className="min-h-9 self-start" onClick={() => mastery.refetch()}>Reload mastery</Button>}
         {mastery.isSuccess && rows.length === 0 &&
           <p className="text-sm text-muted-foreground">{page ? "There are no topics on this page." : "Complete a graded answer to see your topics here."}</p>}
         {rows.length > 0 && <>
           <MasteryChart rows={rows} />
           <ol className="grid gap-2">
             {rows.map((row, index) => (
-              <li key={row.topic_id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3">
+              <li key={row.topic_id} className="flex flex-col items-start justify-between gap-3 rounded-lg border px-3 py-3 sm:flex-row sm:items-center">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm text-muted-foreground" aria-hidden="true">{index + 1}</span>
@@ -50,15 +52,15 @@ export default function MasteryDashboard({ api, learnerId, onPractice }: {
                   </div>
                   <p className="text-sm text-muted-foreground wrap-anywhere">{row.document_title} · {row.low_score_count} of {row.graded_attempt_count} below 60</p>
                 </div>
-                <Button size="sm" variant={row.is_weak ? "default" : "outline"}
+                <Button size="sm" className="min-h-9 shrink-0" variant={row.is_weak ? "default" : "outline"}
                   aria-label={`Practice ${row.topic_title}`} onClick={() => onPractice(row)}>Practice topic</Button>
               </li>
             ))}
           </ol>
         </>}
         {(page > 0 || (mastery.data?.length ?? 0) > pageSize) && <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous topics</Button>
-          <Button size="sm" variant="outline" disabled={(mastery.data?.length ?? 0) <= pageSize} onClick={() => setPage(page + 1)}>Next topics</Button>
+          <Button size="sm" variant="outline" className="min-h-9" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous topics</Button>
+          <Button size="sm" variant="outline" className="min-h-9" disabled={(mastery.data?.length ?? 0) <= pageSize} onClick={() => setPage(page + 1)}>Next topics</Button>
         </div>}
       </CardContent>
     </Card>

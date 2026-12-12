@@ -163,3 +163,47 @@ def test_question_request_rejects_client_difficulty_and_publishes_difficulty_sch
                 assert any(item["type"] == "extra_forbidden" for item in bad.json()["detail"])
 
     asyncio.run(run())
+
+
+def test_shared_supabase_pool_keeps_learner_headers_isolated():
+    seen_auth: list[tuple[str, str | None, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_auth.append(
+            (
+                request.url.path,
+                request.headers.get("authorization"),
+                request.headers.get("prefer"),
+            )
+        )
+        if request.url.path == "/auth/v1/user":
+            token = request.headers.get("authorization", "")
+            uid = "00000000-0000-4000-8000-000000000001" if token.endswith("tok-a") else "00000000-0000-4000-8000-000000000002"
+            return httpx.Response(200, json={"id": uid, "role": "authenticated", "is_anonymous": True})
+        return httpx.Response(200, json=[])
+
+    async def run():
+        app = create_app(
+            Settings(
+                supabase_url="https://supabase.example",
+                supabase_publishable_key="pub-key",
+                cors_origins=("https://tutor.example",),
+            )
+        )
+        async with app.router.lifespan_context(app):
+            pool = app.state.supabase_http
+            await pool.aclose()
+            app.state.supabase_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                first = await client.get("/documents", headers={"Authorization": "Bearer tok-a"})
+                second = await client.get("/documents", headers={"Authorization": "Bearer tok-b"})
+                assert first.status_code == 200 and second.status_code == 200
+            assert ("/auth/v1/user", "Bearer tok-a", None) in seen_auth
+            assert ("/auth/v1/user", "Bearer tok-b", None) in seen_auth
+            assert [auth for path, auth, _ in seen_auth if path == "/rest/v1/documents"] == [
+                "Bearer tok-a",
+                "Bearer tok-b",
+            ]
+
+    asyncio.run(run())

@@ -42,9 +42,43 @@
   :focus-visible { outline: 2px solid var(--color-ring); outline-offset: 3px; }
 }
 
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 60;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.skip-link:focus-visible {
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  padding: 0.6rem 0.95rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .workspace-header { @apply border-b bg-card; }
 .workspace-header-inner {
-  @apply mx-auto flex max-w-6xl items-center gap-3 px-4 py-3.5 text-lg font-semibold sm:px-8;
+  @apply mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-lg font-semibold sm:px-8 sm:py-3.5;
 }
 .brand-icon {
   @apply grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-lg text-white;
@@ -52,40 +86,41 @@
 }
 .brand-icon-large { @apply size-12 text-3xl; }
 .header-divider { @apply h-5 w-px bg-border; }
-.workspace { @apply mx-auto max-w-6xl px-4 py-7 sm:px-8 sm:py-12; }
-.workspace-heading { @apply mb-7 flex flex-wrap items-end justify-between gap-4; }
+.workspace { @apply mx-auto max-w-6xl px-3.5 py-6 outline-none sm:px-8 sm:py-12; }
+.workspace-heading { @apply mb-6 flex flex-wrap items-end justify-between gap-4 sm:mb-7; }
 .workspace-heading h1, .welcome h1 {
-  @apply text-4xl leading-tight font-normal tracking-tight sm:text-5xl;
+  @apply text-3xl leading-tight font-normal tracking-tight sm:text-4xl lg:text-5xl;
   font-family: Georgia, "Times New Roman", serif;
 }
 .workspace-heading p { @apply mt-2 text-sm text-muted-foreground sm:text-base; }
-.language-field { @apply w-auto min-w-36! gap-1.5!; }
+.language-field { @apply w-full sm:w-auto sm:min-w-36! gap-1.5!; }
 .workspace-grid { @apply grid items-start gap-5 md:grid-cols-[17rem_minmax(0,1fr)] lg:grid-cols-[19rem_minmax(0,1fr)]; }
 .library { @apply min-w-0; }
 .study-column { @apply flex min-w-0 flex-col gap-4; }
 .source-list { @apply grid gap-1.5; }
 .source-item {
-  @apply flex w-full min-w-0 flex-col gap-1 rounded-lg border border-transparent px-3 py-2.5 text-left hover:bg-muted;
+  @apply flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-lg border border-transparent px-3 py-2.5 text-left transition-colors hover:bg-muted;
 }
 .source-item-active { @apply border-border bg-muted; }
 .source-item-title { @apply max-w-full text-sm font-semibold wrap-anywhere; }
 .source-item-meta { @apply text-xs text-muted-foreground; }
 .workspace-empty { @apply min-h-44 justify-center border-dashed bg-transparent shadow-none; }
-.document-title { @apply text-2xl leading-snug font-semibold wrap-anywhere sm:text-3xl; }
+.document-title { @apply text-xl leading-snug font-semibold wrap-anywhere sm:text-2xl lg:text-3xl; }
 .study-actions { @apply flex flex-wrap gap-2 border-b pb-4; }
 .practice-controls { @apply grid gap-3! sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end; }
-.practice-controls button { @apply h-[2.4rem] justify-self-start; }
-.question-area { @apply flex flex-col gap-4 rounded-xl border bg-background p-4 sm:p-5; }
-.question-prompt { @apply text-lg leading-relaxed font-medium wrap-anywhere; }
+.practice-controls button { @apply h-auto min-h-10 w-full justify-self-stretch py-2 sm:w-auto sm:justify-self-start; }
+.question-area { @apply flex flex-col gap-4 rounded-xl border bg-background p-3.5 sm:p-5; }
+.question-prompt { @apply text-base leading-relaxed font-medium wrap-anywhere sm:text-lg; }
 .feedback-card { @apply gap-3 bg-secondary shadow-none; }
 .score { @apply rounded-md bg-card px-2.5 py-1 text-sm font-semibold text-primary; }
 .citation { @apply flex min-w-0 flex-col rounded-lg border bg-card px-3 pt-1 pb-3; }
 .readable-text { @apply text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere sm:text-base; }
 .citation blockquote { @apply text-sm text-muted-foreground; }
 .source-viewer { @apply flex min-w-0 flex-col gap-3 rounded-xl border bg-muted p-3 sm:p-5; }
-.source-viewer h3 { @apply scroll-mt-5 text-lg font-semibold; }
-.source-passage { @apply rounded-lg border bg-card p-4; }
-.source-passage mark { @apply rounded-sm bg-amber-200 text-foreground; }
+.source-viewer h3 { @apply scroll-mt-5 text-lg font-semibold outline-none; }
+.source-passage { @apply rounded-lg border bg-card p-3 sm:p-4; }
+.source-passage mark { @apply rounded-sm bg-amber-200 px-0.5 text-foreground; }
 .review-grid { @apply grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]; }
-.review-grid mark { @apply rounded-sm bg-amber-200 text-foreground; }
-.welcome { @apply mx-auto flex max-w-xl flex-col items-start gap-5 px-5 py-18 sm:py-24; }
+.review-grid mark { @apply rounded-sm bg-amber-200 px-0.5 text-foreground; }
+.react-pdf__Page, .react-pdf__Page canvas { max-width: 100% !important; height: auto !important; }
+.welcome { @apply mx-auto flex max-w-xl flex-col items-start gap-5 px-4 py-12 outline-none sm:px-5 sm:py-22; }

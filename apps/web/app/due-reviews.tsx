@@ -26,49 +26,76 @@ function isOverdue(dueAt: string): boolean {
 export default function DueReviews({
   api,
   learnerId,
+  summaryData,
+  summaryPending = false,
+  summaryError = null,
+  onRetrySummary,
+  onReconnect,
   onStartReview,
   onReturnToStudy,
 }: {
   api: TutorApi;
   learnerId: string;
+  summaryData?: Review[];
+  summaryPending?: boolean;
+  summaryError?: Error | null;
+  onRetrySummary?: () => void;
+  onReconnect?: () => void;
   onStartReview: (review: Review) => void;
   onReturnToStudy: () => void;
 }) {
   const [page, setPage] = useState(0);
-  const dueReviews = useQuery({
+  const needsPagedDue = page > 0 || (summaryData !== undefined && summaryData.length > 50);
+  const pagedDueReviews = useQuery({
     queryKey: ["learner", learnerId, "reviews", "due", "page", page],
     queryFn: ({ signal }) =>
       api.get<Review[]>(`/reviews?due_only=true&limit=${pageSize + 1}&offset=${page * pageSize}`, signal),
-  });
-  const allReviews = useQuery({
-    queryKey: ["learner", learnerId, "reviews", "all"],
-    queryFn: ({ signal }) => api.get<Review[]>("/reviews?limit=50&offset=0", signal),
+    enabled: needsPagedDue || !summaryData,
+    staleTime: 10_000,
   });
 
-  const dueRows = dueReviews.data?.slice(0, pageSize) ?? [];
-  const upcomingRows = (allReviews.data ?? []).filter((row) => !row.is_due);
+  const allFromSummary = summaryData && summaryData.length <= 50 ? summaryData : undefined;
+  const dueFromSummary = allFromSummary?.filter((row) => row.is_due);
+  const dueSource = needsPagedDue ? pagedDueReviews.data : dueFromSummary ?? pagedDueReviews.data;
+
+  const isPending = needsPagedDue ? pagedDueReviews.isPending : (summaryData ? false : summaryPending && pagedDueReviews.isPending);
+  const activeError = needsPagedDue ? pagedDueReviews.error : summaryError ?? pagedDueReviews.error;
+  const hasSuccess = needsPagedDue ? pagedDueReviews.isSuccess : !!dueSource;
+
+  const dueRows = dueSource?.slice(0, pageSize) ?? [];
+  const hasMoreDue = (dueSource?.length ?? 0) > pageSize;
+  const upcomingRows = (allFromSummary ?? []).filter((row) => !row.is_due);
 
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div>
+      <CardHeader className="flex flex-col items-start justify-between gap-3 sm:flex-row">
+        <div className="min-w-0">
           <CardTitle role="heading" aria-level={2}>Due reviews</CardTitle>
           <CardDescription>
             Weak topics schedule spaced checks at 1, 3, then 7 days. Scores of 60 or higher advance;
             scores below 60 reset to 1 day. Ungraded answers do not change the schedule.
           </CardDescription>
         </div>
-        <Button variant="outline" size="sm" onClick={onReturnToStudy}>Return to ordinary practice</Button>
+        <Button variant="outline" size="sm" className="min-h-9 shrink-0" onClick={onReturnToStudy}>
+          Return to ordinary practice
+        </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
-        {dueReviews.isPending && <p role="status">Loading due reviews…</p>}
-        <ErrorNotice error={dueReviews.error} />
-        {dueReviews.isError && (
-          <Button variant="outline" className="self-start" onClick={() => dueReviews.refetch()}>
+        {isPending && <p role="status">Loading due reviews…</p>}
+        <ErrorNotice error={activeError} onReconnect={onReconnect} />
+        {activeError && (
+          <Button
+            variant="outline"
+            className="min-h-9 self-start"
+            onClick={() => {
+              if (!needsPagedDue && onRetrySummary) onRetrySummary();
+              else void pagedDueReviews.refetch();
+            }}
+          >
             Reload reviews
           </Button>
         )}
-        {dueReviews.isSuccess && dueRows.length === 0 && (
+        {hasSuccess && !activeError && dueRows.length === 0 && (
           <p className="text-sm text-muted-foreground">
             {page ? "There are no due reviews on this page." : "No reviews are due right now."}
           </p>
@@ -80,7 +107,7 @@ export default function DueReviews({
               return (
                 <li
                   key={row.topic_id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-3"
+                  className="flex flex-col items-start justify-between gap-3 rounded-lg border px-3 py-3 sm:flex-row sm:items-center"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -97,6 +124,7 @@ export default function DueReviews({
                   </div>
                   <Button
                     size="sm"
+                    className="min-h-9 shrink-0"
                     aria-label={`Start review: ${row.topic_title}`}
                     onClick={() => onStartReview(row)}
                   >
@@ -107,15 +135,16 @@ export default function DueReviews({
             })}
           </ol>
         )}
-        {(page > 0 || (dueReviews.data?.length ?? 0) > pageSize) && (
+        {(page > 0 || hasMoreDue) && (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            <Button size="sm" variant="outline" className="min-h-9" disabled={page === 0} onClick={() => setPage(page - 1)}>
               Previous reviews
             </Button>
             <Button
               size="sm"
               variant="outline"
-              disabled={(dueReviews.data?.length ?? 0) <= pageSize}
+              className="min-h-9"
+              disabled={!hasMoreDue}
               onClick={() => setPage(page + 1)}
             >
               Next reviews

@@ -13,21 +13,22 @@ import { Textarea } from "@/components/ui/textarea";
 
 import ErrorNotice from "./error-notice";
 import VoiceRecorder from "./voice-recorder";
-import type {
-  AskResult,
-  Attempt,
-  Difficulty,
-  Evidence,
-  Language,
-  Mastery,
-  Question,
-  QuestionKind,
-  QuestionMode,
-  Review,
-  SourceChunk,
-  StudyDocument,
-  Topic,
-  TutorApi,
+import {
+  ApiError,
+  type AskResult,
+  type Attempt,
+  type Difficulty,
+  type Evidence,
+  type Language,
+  type Mastery,
+  type Question,
+  type QuestionKind,
+  type QuestionMode,
+  type Review,
+  type SourceChunk,
+  type StudyDocument,
+  type Topic,
+  type TutorApi,
 } from "./tutor-api";
 
 const PdfSource = dynamic(() => import("./pdf-source"), {
@@ -52,11 +53,15 @@ export default function StudySession({
   document,
   language,
   learnerId,
+  reviewsSummary,
+  onReconnect,
   preferredTopicId,
   initialQuestionMode = "practice",
   onOpenReviews,
   onExitReviewMode,
 }: Props & {
+  reviewsSummary?: Review[];
+  onReconnect?: () => void;
   preferredTopicId?: string;
   initialQuestionMode?: QuestionMode;
   onOpenReviews?: () => void;
@@ -68,9 +73,9 @@ export default function StudySession({
   return (
     <CardContent className="flex flex-col gap-6">
       <div className="study-actions" role="group" aria-label="Study mode">
-        <Button variant={mode === "practice" ? "default" : "outline"} aria-pressed={mode === "practice"}
+        <Button className="min-h-9" variant={mode === "practice" ? "default" : "outline"} aria-pressed={mode === "practice"}
           onClick={() => { setMode("practice"); setCitation(undefined); }}>Practice</Button>
-        <Button variant={mode === "ask" ? "default" : "outline"} aria-pressed={mode === "ask"}
+        <Button className="min-h-9" variant={mode === "ask" ? "default" : "outline"} aria-pressed={mode === "ask"}
           onClick={() => { setMode("ask"); setCitation(undefined); }}>Ask the source</Button>
       </div>
       <div hidden={mode !== "practice"}>
@@ -79,16 +84,19 @@ export default function StudySession({
           language={language}
           learnerId={learnerId}
           api={api}
+          reviewsSummary={reviewsSummary}
+          onReconnect={onReconnect}
           openCitation={openCitation}
           preferredTopicId={preferredTopicId}
           initialQuestionMode={initialQuestionMode}
+          onOpenAsk={() => { setMode("ask"); setCitation(undefined); }}
           onOpenReviews={onOpenReviews}
           onExitReviewMode={onExitReviewMode}
         />
       </div>
-      <div hidden={mode !== "ask"}><Ask {...{ document, language, api, openCitation }} /></div>
+      <div hidden={mode !== "ask"}><Ask {...{ document, language, api, openCitation, onReconnect }} /></div>
       {citation && <SourceViewer api={api} learnerId={learnerId} document={document} citation={citation}
-        close={() => setCitation(undefined)} />}
+        onReconnect={onReconnect} close={() => setCitation(undefined)} />}
     </CardContent>
   );
 }
@@ -98,15 +106,21 @@ function Practice({
   document,
   language,
   learnerId,
+  reviewsSummary,
+  onReconnect,
   openCitation,
   preferredTopicId,
   initialQuestionMode = "practice",
+  onOpenAsk,
   onOpenReviews,
   onExitReviewMode,
 }: Props & {
+  reviewsSummary?: Review[];
+  onReconnect?: () => void;
   openCitation: (item: Evidence) => void;
   preferredTopicId?: string;
   initialQuestionMode?: QuestionMode;
+  onOpenAsk: () => void;
   onOpenReviews?: () => void;
   onExitReviewMode?: () => void;
 }) {
@@ -114,14 +128,19 @@ function Practice({
   const topics = useQuery({
     queryKey: ["learner", learnerId, "topics", document.id],
     queryFn: ({ signal }) => api.get<Topic[]>(`/documents/${document.id}/topics`, signal),
+    staleTime: 10_000,
   });
   const mastery = useQuery({
     queryKey: ["learner", learnerId, "mastery", document.id],
     queryFn: ({ signal }) => api.get<Mastery[]>(`/mastery?document_id=${document.id}`, signal),
+    staleTime: 10_000,
   });
+  const useSummaryReviews = reviewsSummary !== undefined && reviewsSummary.length <= 50;
   const reviews = useQuery({
     queryKey: ["learner", learnerId, "reviews", "document", document.id],
     queryFn: ({ signal }) => api.get<Review[]>(`/reviews?document_id=${document.id}`, signal),
+    enabled: !useSummaryReviews,
+    staleTime: 10_000,
   });
   const weak = new Set(mastery.data?.filter((row) => row.is_weak).map((row) => row.topic_id));
   const ranked = (topics.data ?? []).toSorted((first, second) => Number(weak.has(second.id)) - Number(weak.has(first.id)));
@@ -129,22 +148,37 @@ function Practice({
   const selectedTopic = ranked.find((topic) => topic.id === topicId) ?? ranked[0];
   const [kind, setKind] = useState<QuestionKind>("causal");
   const [questionMode, setQuestionMode] = useState<QuestionMode>(initialQuestionMode);
+  const [activeQuestion, setActiveQuestion] = useState<Question | null>(null);
+  const [feedback, setFeedback] = useState<Attempt | null>(null);
   const [answer, setAnswer] = useState("");
   const [pendingTranscript, setPendingTranscript] = useState<string | null>(null);
+
+  const currentTopicRef = useRef(selectedTopic?.id ?? "");
+  const currentModeRef = useRef(questionMode);
+  const currentQuestionIdRef = useRef(activeQuestion?.id ?? "");
+  useEffect(() => {
+    currentTopicRef.current = selectedTopic?.id ?? "";
+    currentModeRef.current = questionMode;
+    currentQuestionIdRef.current = activeQuestion?.id ?? "";
+  }, [selectedTopic?.id, questionMode, activeQuestion?.id]);
+
   const question = useMutation({
-    mutationFn: () =>
-      api.post<Question>("/questions", {
-        document_id: document.id,
-        topic_id: selectedTopic?.id,
-        kind,
-        language,
-        mode: questionMode,
-      }),
-    onSuccess: () => { setAnswer(""); setPendingTranscript(null); attempt.reset(); },
+    mutationFn: (vars: { document_id: string; topic_id: string; kind: QuestionKind; language: Language; mode: QuestionMode }) =>
+      api.post<Question>("/questions", vars),
+    onSuccess: (created, vars) => {
+      if (vars.topic_id !== currentTopicRef.current || vars.mode !== currentModeRef.current) return;
+      setActiveQuestion(created);
+      setFeedback(null);
+      setAnswer("");
+      setPendingTranscript(null);
+      attempt.reset();
+    },
   });
   const attempt = useMutation({
     mutationFn: (data: { question_id: string; answer: string }) => api.post<Attempt>("/attempts", data),
-    onSuccess: (result) => {
+    onSuccess: (result, vars) => {
+      if (vars.question_id !== currentQuestionIdRef.current) return;
+      setFeedback(result);
       if (result.score !== null) {
         void queries.invalidateQueries({ queryKey: ["learner", learnerId, "mastery"] });
         void queries.invalidateQueries({ queryKey: ["learner", learnerId, "topics", document.id] });
@@ -152,11 +186,12 @@ function Practice({
       }
     },
   });
-  const activeQuestion = question.data;
-  const feedback = attempt.data;
   const reviewCompleted =
     questionMode === "review" && activeQuestion?.mode === "review" && !!feedback && feedback.score !== null;
-  const topicReview = reviews.data?.find((row) => row.topic_id === selectedTopic?.id);
+  const documentReviews = useSummaryReviews
+    ? reviewsSummary.filter((row) => row.document_id === document.id)
+    : reviews.data;
+  const topicReview = documentReviews?.find((row) => row.topic_id === selectedTopic?.id);
   const topicDifficulty: Difficulty =
     mastery.data?.find((row) => row.topic_id === selectedTopic?.id)?.difficulty ??
     selectedTopic?.difficulty ??
@@ -164,12 +199,18 @@ function Practice({
 
   function returnToPractice() {
     setQuestionMode("practice");
+    setActiveQuestion(null);
+    setFeedback(null);
     question.reset();
     attempt.reset();
     setAnswer("");
     setPendingTranscript(null);
     onExitReviewMode?.();
   }
+
+  const reviewConflictError =
+    attempt.error instanceof ApiError &&
+    (attempt.error.code === "review_stale" || attempt.error.code === "review_not_due");
 
   return (
     <div className="flex flex-col gap-5">
@@ -182,11 +223,11 @@ function Practice({
               Generating a question or recording voice does not change the schedule.
             </span>
             <span className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={returnToPractice}>
+              <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={returnToPractice}>
                 Return to ordinary practice
               </Button>
               {onOpenReviews && (
-                <Button type="button" size="sm" variant="outline" onClick={onOpenReviews}>
+                <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={onOpenReviews}>
                   Due reviews queue
                 </Button>
               )}
@@ -194,8 +235,18 @@ function Practice({
           </AlertDescription>
         </Alert>
       )}
-      <form onSubmit={(event) => { event.preventDefault(); question.mutate(); }}>
-        <fieldset disabled={!selectedTopic || mastery.isPending || question.isPending || attempt.isPending}>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        if (!selectedTopic || question.isPending) return;
+        question.mutate({
+          document_id: document.id,
+          topic_id: selectedTopic.id,
+          kind,
+          language,
+          mode: questionMode,
+        });
+      }}>
+        <fieldset disabled={!selectedTopic || question.isPending || attempt.isPending}>
           <FieldGroup className="practice-controls">
             <Field>
               <FieldLabel htmlFor="topic">Topic</FieldLabel>
@@ -204,10 +255,14 @@ function Practice({
                 value={selectedTopic?.id ?? ""}
                 onChange={(event) => {
                   setTopic(event.target.value);
+                  setActiveQuestion(null);
+                  setFeedback(null);
+                  setAnswer("");
+                  setPendingTranscript(null);
+                  question.reset();
+                  attempt.reset();
                   if (questionMode === "review") {
                     setQuestionMode("practice");
-                    question.reset();
-                    attempt.reset();
                     onExitReviewMode?.();
                   }
                 }}
@@ -236,6 +291,14 @@ function Practice({
           </FieldGroup>
         </fieldset>
       </form>
+      {topics.isSuccess && !ranked.length && (
+        <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+          <p>No study topics were extracted for this source.</p>
+          <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={onOpenAsk}>
+            Ask the source instead
+          </Button>
+        </div>
+      )}
       {selectedTopic && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
           <span>Topic difficulty:</span>
@@ -245,12 +308,16 @@ function Practice({
           )}
         </div>
       )}
-      <ErrorNotice error={topics.error ?? question.error} />
-      {topics.isError && <Button variant="outline" className="self-start" onClick={() => topics.refetch()}>Reload topics</Button>}
+      <ErrorNotice error={topics.error ?? mastery.error ?? reviews.error ?? question.error} onReconnect={onReconnect} />
+      <div className="flex flex-wrap gap-2">
+        {topics.isError && <Button variant="outline" className="min-h-9" onClick={() => topics.refetch()}>Reload topics</Button>}
+        {mastery.isError && <Button variant="outline" className="min-h-9" onClick={() => mastery.refetch()}>Reload difficulty</Button>}
+        {reviews.isError && <Button variant="outline" className="min-h-9" onClick={() => reviews.refetch()}>Reload schedule</Button>}
+      </div>
       {question.isPending && <p role="status">Writing and checking a question against your source…</p>}
       {activeQuestion && <form className="question-area" onSubmit={(event) => {
         event.preventDefault();
-        if (answer.trim()) attempt.mutate({ question_id: activeQuestion.id, answer: answer.trim() });
+        if (answer.trim() && !attempt.isPending) attempt.mutate({ question_id: activeQuestion.id, answer: answer.trim() });
       }}>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">Difficulty: {difficulties[activeQuestion.difficulty]}</Badge>
@@ -260,7 +327,13 @@ function Practice({
         <p className="question-prompt" lang={activeQuestion.language}>{activeQuestion.prompt}</p>
         <Field><FieldLabel htmlFor="practice-answer">Your answer</FieldLabel>
           <Textarea id="practice-answer" value={answer} lang={activeQuestion.language}
-            onChange={(event) => { setAnswer(event.target.value); if (feedback || attempt.error) attempt.reset(); }}
+            onChange={(event) => {
+              setAnswer(event.target.value);
+              if (feedback || attempt.error) {
+                setFeedback(null);
+                attempt.reset();
+              }
+            }}
             rows={5} required maxLength={10000} disabled={attempt.isPending || question.isPending} />
         </Field>
         <VoiceRecorder key={activeQuestion.id} api={api} documentId={document.id}
@@ -269,6 +342,7 @@ function Practice({
           onTranscript={(text, base) => {
             if (answer === base) {
               setAnswer(text);
+              setFeedback(null);
               attempt.reset();
             } else {
               setPendingTranscript(text);
@@ -280,23 +354,39 @@ function Practice({
             <AlertDescription className="flex flex-col items-start gap-2">
               <span>Choose which text to keep in your answer. Nothing is submitted until you press Submit answer.</span>
               <span className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => {
+                <Button type="button" size="sm" className="min-h-9" onClick={() => {
                   setAnswer(pendingTranscript);
                   setPendingTranscript(null);
+                  setFeedback(null);
                   attempt.reset();
                 }}>Use recording</Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => setPendingTranscript(null)}>
+                <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={() => setPendingTranscript(null)}>
                   Keep my text
                 </Button>
               </span>
             </AlertDescription>
           </Alert>
         )}
-        <Button type="submit" className="self-start" disabled={!answer.trim() || question.isPending || attempt.isPending || !!feedback}>
+        <Button type="submit" className="min-h-10 self-start" disabled={!answer.trim() || question.isPending || attempt.isPending || !!feedback}>
           {attempt.isPending ? "Checking answer…" : "Submit answer"}
         </Button>
       </form>}
-      <ErrorNotice error={attempt.error} />
+      <ErrorNotice error={attempt.error} onReconnect={onReconnect} />
+      {attempt.isError && !reviewConflictError && (
+        <p className="text-sm text-muted-foreground">Your answer is still saved above. Submit again to retry grading.</p>
+      )}
+      {reviewConflictError && (
+        <div className="flex flex-wrap gap-2">
+          {onOpenReviews && (
+            <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={onOpenReviews}>
+              Open due reviews
+            </Button>
+          )}
+          <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={returnToPractice}>
+            Return to ordinary practice
+          </Button>
+        </div>
+      )}
       {attempt.isPending && <p role="status">Checking your answer and verifying the evidence…</p>}
       {feedback && <Card className="feedback-card" aria-live="polite">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
@@ -319,7 +409,7 @@ function Practice({
                   <span>
                     This answer could not be graded, so your review remains due and retryable. Edit your answer and submit again.
                   </span>
-                ) : reviews.isFetching ? (
+                ) : !useSummaryReviews && reviews.isFetching ? (
                   <span>Updating your next due date…</span>
                 ) : topicReview ? (
                   <span>
@@ -329,11 +419,11 @@ function Practice({
                 {feedback.score !== null && (
                   <span className="flex flex-wrap gap-2">
                     {onOpenReviews && (
-                      <Button type="button" size="sm" variant="outline" onClick={onOpenReviews}>
+                      <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={onOpenReviews}>
                         View due reviews
                       </Button>
                     )}
-                    <Button type="button" size="sm" variant="outline" onClick={returnToPractice}>
+                    <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={returnToPractice}>
                       Return to ordinary practice
                     </Button>
                   </span>
@@ -348,7 +438,13 @@ function Practice({
   );
 }
 
-function Ask({ api, document, language, openCitation }: Omit<Props, "learnerId"> & { openCitation: (item: Evidence) => void }) {
+function Ask({
+  api,
+  document,
+  language,
+  openCitation,
+  onReconnect,
+}: Omit<Props, "learnerId"> & { openCitation: (item: Evidence) => void; onReconnect?: () => void }) {
   const [prompt, setPrompt] = useState("");
   const ask = useMutation({
     mutationFn: (question: string) => api.post<AskResult>("/ask", { document_id: document.id, question, language }),
@@ -357,15 +453,18 @@ function Ask({ api, document, language, openCitation }: Omit<Props, "learnerId">
     <div className="flex flex-col gap-5">
       <form className="flex flex-col items-start gap-3" onSubmit={(event) => {
         event.preventDefault();
-        if (prompt.trim()) ask.mutate(prompt.trim());
+        if (prompt.trim() && !ask.isPending) ask.mutate(prompt.trim());
       }}>
         <Field><FieldLabel htmlFor="ask-prompt">Ask about this material</FieldLabel>
-          <Textarea id="ask-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)}
+          <Textarea id="ask-prompt" value={prompt} onChange={(event) => {
+            setPrompt(event.target.value);
+            if (ask.error) ask.reset();
+          }}
             lang={language} rows={3} required maxLength={10000} disabled={ask.isPending} />
         </Field>
-        <Button type="submit" disabled={!prompt.trim() || ask.isPending}>{ask.isPending ? "Checking the source…" : "Ask question"}</Button>
+        <Button type="submit" className="min-h-10" disabled={!prompt.trim() || ask.isPending}>{ask.isPending ? "Checking the source…" : "Ask question"}</Button>
       </form>
-      <ErrorNotice error={ask.error} />
+      <ErrorNotice error={ask.error} onReconnect={onReconnect} />
       {ask.isPending && <p role="status">Looking for an answer in this source…</p>}
       {ask.data?.status === "outside_source" && <Alert role="status">
         <AlertTitle>Outside this source</AlertTitle><AlertDescription lang={language}>{ask.data.answer}</AlertDescription>
@@ -392,7 +491,7 @@ function EvidenceList({ evidence, open }: { evidence: Evidence[]; open: (item: E
       <h4 className="mb-2 text-sm font-semibold">Original source evidence</h4>
       <ul className="flex flex-col gap-2">
         {evidence.map((item) => <li key={`${item.chunk_id}:${item.quote}`} className="citation">
-          <Button variant="link" size="sm" className="self-start px-0" onClick={() => open(item)}>
+          <Button variant="link" size="sm" className="min-h-9 self-start px-0 py-1" onClick={() => open(item)}>
             {locator(item)} <span aria-hidden="true">↗</span>
           </Button>
           <blockquote className="readable-text">{item.quote}</blockquote>
@@ -402,8 +501,21 @@ function EvidenceList({ evidence, open }: { evidence: Evidence[]; open: (item: E
   );
 }
 
-function SourceViewer({ api, document, learnerId, citation, close }: Omit<Props, "language"> & { citation: Evidence; close: () => void }) {
+function SourceViewer({
+  api,
+  document,
+  learnerId,
+  citation,
+  close,
+  onReconnect,
+}: Omit<Props, "language"> & { citation: Evidence; close: () => void; onReconnect?: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const viewerRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(close);
+  useEffect(() => {
+    closeRef.current = close;
+  });
   const pdf = useQuery({
     queryKey: ["learner", learnerId, "pdf", document.id],
     queryFn: ({ signal }) => api.pdf(document.id, signal),
@@ -417,24 +529,38 @@ function SourceViewer({ api, document, learnerId, citation, close }: Omit<Props,
     staleTime: Infinity,
   });
   useEffect(() => {
-    const previous = window.document.activeElement;
+    const active = window.document.activeElement;
+    if (active instanceof HTMLElement && !viewerRef.current?.contains(active)) {
+      opener.current = active;
+    }
     heading.current?.focus();
     heading.current?.scrollIntoView({ block: "nearest" });
-    return () => { if (previous instanceof HTMLElement) previous.focus({ preventScroll: true }); };
   }, [citation]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (opener.current?.isConnected) {
+        opener.current.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   const passage = chunk.data?.content;
   const position = passage?.indexOf(citation.quote) ?? -1;
   const sourceQuery = citation.page_number !== null ? pdf : chunk;
   return (
-    <section className="source-viewer" aria-labelledby="source-location">
+    <section ref={viewerRef} className="source-viewer" aria-labelledby="source-location">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 ref={heading} tabIndex={-1} id="source-location">Source · {locator(citation)}</h3>
-        <Button variant="outline" size="sm" onClick={close}>Close source</Button>
+        <Button variant="outline" size="sm" className="min-h-9" onClick={close}>Close source</Button>
       </div>
       <blockquote className="readable-text">{citation.quote}</blockquote>
       {sourceQuery.isPending && <p role="status">Loading the original source…</p>}
-      <ErrorNotice error={sourceQuery.error} />
-      {sourceQuery.isError && <Button variant="outline" className="self-start" onClick={() => sourceQuery.refetch()}>Reload source</Button>}
+      <ErrorNotice error={sourceQuery.error} onReconnect={onReconnect} />
+      {sourceQuery.isError && <Button variant="outline" className="min-h-9 self-start" onClick={() => sourceQuery.refetch()}>Reload source</Button>}
       {citation.page_number !== null && pdf.data && <PdfSource file={pdf.data} page={citation.page_number} />}
       {passage && <p className="source-passage readable-text">
         {position < 0 ? passage : <>{passage.slice(0, position)}

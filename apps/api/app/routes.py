@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import suppress
 from datetime import datetime
 from typing import Annotated
@@ -166,9 +167,11 @@ def _topic_difficulty(row: dict) -> str:
 
 @router.get("/documents/{document_id}/topics", tags=["documents"])
 async def get_topics(document_id: UUID, learner: CurrentLearner) -> list[Topic]:
-    await find_document(learner, document_id)
-    rows = await select_owned(
-        learner, "topics", "id,document_id,title,mastery(difficulty)", document_id=f"eq.{document_id}", order="title,id"
+    _, rows = await asyncio.gather(
+        find_document(learner, document_id),
+        select_owned(
+            learner, "topics", "id,document_id,title,mastery(difficulty)", document_id=f"eq.{document_id}", order="title,id"
+        ),
     )
     return [Topic.model_validate({**row, "difficulty": _topic_difficulty(row)}) for row in rows]
 
@@ -226,10 +229,12 @@ def project_review_page(row: dict) -> ReviewPage:
 
 @router.get("/documents/{document_id}/review", tags=["documents"])
 async def get_review(document_id: UUID, learner: CurrentLearner) -> ReviewState:
-    await find_document(learner, document_id)
-    rows = await select_owned(
-        learner, "ocr_pages", "page_number,status,draft_text,uncertain_spans,confirmed_text",
-        document_id=f"eq.{document_id}", order="page_number.asc",
+    _, rows = await asyncio.gather(
+        find_document(learner, document_id),
+        select_owned(
+            learner, "ocr_pages", "page_number,status,draft_text,uncertain_spans,confirmed_text",
+            document_id=f"eq.{document_id}", order="page_number.asc",
+        ),
     )
     return ReviewState(
         document_id=document_id, pages=[project_review_page(row) for row in rows]
@@ -240,12 +245,14 @@ async def get_review(document_id: UUID, learner: CurrentLearner) -> ReviewState:
 async def get_review_image(
     document_id: UUID, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
 ) -> Response:
-    document = await find_document(learner, document_id)
+    document, rows = await asyncio.gather(
+        find_document(learner, document_id),
+        select_owned(
+            learner, "ocr_pages", "page_number", document_id=f"eq.{document_id}", page_number=f"eq.{page_number}"
+        ),
+    )
     if document.kind != "pdf":
         raise HTTPException(404, "This document has no scanned pages.")
-    rows = await select_owned(
-        learner, "ocr_pages", "page_number", document_id=f"eq.{document_id}", page_number=f"eq.{page_number}"
-    )
     if not rows:
         raise HTTPException(404, "Review page not found.")
     try:
@@ -329,16 +336,17 @@ async def get_mastery(
     offset: int = Query(0, ge=0),
     document_id: UUID | None = None,
 ) -> list[Mastery]:
-    filters = {}
-    if document_id is not None:
-        await find_document(learner, document_id)
-        filters["document_id"] = f"eq.{document_id}"
-    rows = await select_owned(
+    filters = {"document_id": f"eq.{document_id}"} if document_id is not None else {}
+    query = select_owned(
         learner, "mastery",
         "topic_id,document_id,low_score_count,graded_attempt_count,is_weak,difficulty,updated_at,topics!inner(title,documents!inner(title))",
         limit=str(limit), offset=str(offset), order="is_weak.desc,low_score_count.desc,updated_at.desc,topic_id",
         **filters,
     )
+    if document_id is not None:
+        _, rows = await asyncio.gather(find_document(learner, document_id), query)
+    else:
+        rows = await query
     return [
         Mastery.model_validate(
             dict(row, topic_title=row["topics"]["title"], document_title=row["topics"]["documents"]["title"])
@@ -364,16 +372,19 @@ async def get_reviews(
     now = app_now(request)
     filters: dict[str, str] = {}
     if document_id is not None:
-        await find_document(learner, document_id)
         filters["document_id"] = f"eq.{document_id}"
     if due_only:
         filters["due_at"] = f"lte.{now.isoformat()}"
-    rows = await select_owned(
+    query = select_owned(
         learner, "reviews",
         "topic_id,document_id,due_at,stage,topics!inner(title,documents!inner(title),mastery(difficulty))",
         limit=str(limit), offset=str(offset), order="due_at.asc,topic_id.asc",
         **filters,
     )
+    if document_id is not None:
+        _, rows = await asyncio.gather(find_document(learner, document_id), query)
+    else:
+        rows = await query
     reviews: list[Review] = []
     for row in rows:
         topic_meta = row["topics"]
@@ -397,12 +408,15 @@ async def get_reviews(
 
 @router.post("/questions", responses=TUTOR_ERRORS, tags=["practice"])
 async def create_question(request: Request, data: QuestionRequest, learner: CurrentLearner) -> Question:
-    rows = await select_owned(
-        learner, "topics", "id", id=f"eq.{data.topic_id}", document_id=f"eq.{data.document_id}"
+    rows, document = await asyncio.gather(
+        select_owned(
+            learner, "topics", "id", id=f"eq.{data.topic_id}", document_id=f"eq.{data.document_id}"
+        ),
+        find_document(learner, data.document_id),
     )
     if not rows:
         raise HTTPException(404, "Topic not found")
-    require_ready(await find_document(learner, data.document_id))
+    require_ready(document)
     return await run_in_threadpool(tutor.run, tutor.create_question, learner.session.id, data, now=app_now(request))
 
 

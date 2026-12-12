@@ -15,7 +15,10 @@ export default function DeleteMaterial({ api, document, onDeleted }: {
   const [open, setOpen] = useState(false);
   const removal = useMutation({
     mutationFn: () => api.deleteDocument(document.id),
-    onSuccess: () => onDeleted(document.id),
+    onSuccess: async () => {
+      setOpen(false);
+      await onDeleted(document.id);
+    },
   });
   return (
     <AlertDialog.Root open={open} onOpenChange={(next) => {

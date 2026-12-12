@@ -101,7 +101,7 @@ function ReviewPageCard({ api, learnerId, document, page }: {
   const busy = decide.isPending || retry.isPending;
   const decided = page.status === "confirmed" || page.status === "skipped";
   return (
-    <article aria-labelledby={`review-page-${page.page_number}`} className="flex flex-col gap-4 rounded-xl border bg-card p-4">
+    <article aria-labelledby={`review-page-${page.page_number}`} className="flex flex-col gap-4 rounded-xl border bg-card p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 id={`review-page-${page.page_number}`} className="text-base font-semibold">Page {page.page_number}</h3>
         <Badge variant={decided ? "default" : "secondary"}>{pageStates[page.status]}</Badge>
@@ -126,12 +126,12 @@ function ReviewPageCard({ api, learnerId, document, page }: {
               value={text} onChange={(event) => setText(event.target.value)} disabled={busy} />
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || !text.trim()} onClick={() => decide.mutate("confirm")}>
+            <Button className="min-h-9" disabled={busy || !text.trim()} onClick={() => decide.mutate("confirm")}>
               {decide.isPending ? "Confirming…" : page.status === "confirmed" ? "Confirm again" : "Confirm text"}
             </Button>
-            <Button variant="outline" disabled={busy} onClick={() => decide.mutate("skip")}>Skip page</Button>
+            <Button className="min-h-9" variant="outline" disabled={busy} onClick={() => decide.mutate("skip")}>Skip page</Button>
             {(page.status === "failed" || page.status === "needs_review") && (
-              <Button variant="outline" disabled={busy} onClick={() => retry.mutate()}>
+              <Button className="min-h-9" variant="outline" disabled={busy} onClick={() => retry.mutate()}>
                 {retry.isPending ? "Retrying…" : "Retry recognition"}
               </Button>
             )}

@@ -1,11 +1,16 @@
+import os
+import threading
+from contextlib import asynccontextmanager
 from typing import Literal
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app import tutor
 from app.config import Settings
 from app.limits import LimitRequestBody
 from app.reviews import Clock, utc_now
@@ -16,9 +21,23 @@ class Health(BaseModel):
     status: Literal["ok"] = "ok"
 
 
+@asynccontextmanager
+async def _lifespan(api: FastAPI):
+    api.state.supabase_http = httpx.AsyncClient(
+        limits=httpx.Limits(max_keepalive_connections=20, max_connections=50, keepalive_expiry=30.0),
+        timeout=15,
+    )
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        threading.Thread(target=tutor.warm_encoder, daemon=True).start()
+    try:
+        yield
+    finally:
+        await api.state.supabase_http.aclose()
+
+
 def create_app(settings: Settings | None = None, *, clock: Clock | None = None) -> FastAPI:
     config = settings or Settings.from_env()
-    api = FastAPI(title="GroundTutor AI", version="0.2.0")
+    api = FastAPI(title="GroundTutor AI", version="0.2.0", lifespan=_lifespan)
     api.state.settings = config
     api.state.clock = clock or utc_now
     api.add_middleware(LimitRequestBody)
