@@ -17,3 +17,4 @@ supabase/.temp/
 supabase/.branches/
 .onnx/
 apps/api/.onnx/
+apps/api/eval/v1/results/
