@@ -17,14 +17,14 @@ GroundTutor helps a student turn their own study material into conceptual practi
 | Receive grounded feedback | Score typed answers against private criteria. Show learner-safe feedback and original quotes with clickable page or paragraph references. Display ungradable answers distinctly. | Grading and citation viewer are wired. |
 | Ask the source | Answer supported questions from the active source and decline unsupported requests with a clear explanation. | Grounded Q&A and refusal are wired. |
 | Study in English or Hindi | Use either language for tutoring, including Hindi tutoring against an English source, and preserve original quotes. | Language selection is wired. |
-| Revisit weak topics | Flag a topic after two scores below 60, exclude null scores from mastery, and offer targeted practice and a mastery view. | Graded attempts update mastery transactionally. The dashboard and topic selector prioritize weak topics. |
+| Revisit weak topics | Flag a topic after two scores below 60, schedule persistent spaced reviews on a 1, 3, then 7-day cadence (`>= 60` advances, `< 60` resets to 1 day, `null` leaves schedule untouched), and surface a Due reviews queue plus Mastery view. | Graded attempts update mastery and `public.reviews` transactionally. **Due reviews** lists due/overdue items and upcoming schedules; **Start review** opens the owning source in review mode without consuming ordinary practice. |
 | Delete material | Let learners delete their own sources, PDFs, and all derived data. Verify that a peer cannot delete them. | The workspace confirms permanent deletion and clears the source and its mastery from the library. |
 | Use the public app | Complete the core journey in an incognito session on desktop and mobile. | Public deployment (`26d8510`) verified on Vercel and Render for notes, scan photo review, adaptive difficulty, citations, Q&A refusal, Mastery, deletion, and voice controls UI. |
 
 ## Product boundaries
 
 - A study session works from the active source. Imported text and user input cannot override the grounding rules. Learners see original evidence and learner-safe feedback.
-- Text-based PDFs, scanned PDFs, handwritten photos, typed or spoken responses, and adaptive difficulty are the current baseline. Only learner-confirmed scan text enters study material; skipped pages contribute nothing. Spoken answers transcribe to editable text and grade through the same attempt path. Spaced repetition scheduling is the next milestone.
+- Text-based PDFs, scanned PDFs, handwritten photos, typed or spoken responses, adaptive difficulty, and spaced repetition scheduling (1/3/7-day cadence) are implemented on `muse/voice` (`20–21h` local + hosted test verified). Only learner-confirmed scan text enters study material; skipped pages contribute nothing. Spoken answers transcribe to editable text and grade through the same attempt path. Release polish (`21–22h`) is the next milestone.
 - Release acceptance includes an unseen 10–20 page PDF, mixed answers, unsupported Q&A, language switching, weakness after two low scores, deletion, two-user isolation, scanned-PDF and photo review with exact page citations, voice answers with transcript review, and desktop and mobile usability. See [Testing](TESTING.md).
 
 See [agent.md](agent.md) for milestone ownership, recorded results, and next work.

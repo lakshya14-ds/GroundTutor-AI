@@ -42,7 +42,7 @@ To exercise the workspace, apply the foundation and retrieval migrations, enable
 
 The browser defaults to `http://127.0.0.1:8000`. Set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` or the frontend build environment for a different API origin, and include the frontend's origin in the API's `CORS_ORIGINS`.
 
-Open **Mastery** to review scored topics and start targeted practice. A topic rises to the top after two scores below 60, including numeric zero. Ungraded answers do not count. Use **Delete material** on a selected source to permanently remove the source and its study history.
+Open **Mastery** to review scored topics and start targeted practice, or **Due reviews** to complete scheduled 1/3/7-day reviews for weak topics. A topic becomes weak after two scores below 60, including numeric zero, and schedules its first review 1 day later. Ungraded answers do not count. During a due review, scoring 60 or higher advances the cadence (`1 -> 3 -> 7` days, staying at 7 days thereafter), while scoring below 60 resets the next check to 1 day. Use **Delete material** on a selected source to permanently remove the source and its study history.
 
 ```powershell
 npm run lint
@@ -72,7 +72,7 @@ Clients obtain the public Supabase URL and publishable key from `GET /auth/confi
 | `GET /documents/{id}/review`, `GET /documents/{id}/review/{page}/image` | Lists per-page drafts with uncertain spans, and renders one owned page image for review. |
 | `POST /documents/{id}/review/{page}/confirm`, `/skip`, `/retry` | Confirms edited text, skips a page, or retries recognition for one owned page. |
 | `GET /documents`, `GET /documents/{id}`, `DELETE /documents/{id}` | Lists, reads and deletes owned sources. PDF deletion removes the private object before cascading the database rows. |
-| `GET /documents/{id}/topics`, `GET /mastery`, `GET /reviews` | Returns learner-owned rows. Mastery ranks weak topics first and reports source and topic titles, graded and low-score counts, and the weakness flag. Add `document_id` to scope mastery to one owned source. |
+| `GET /documents/{id}/topics`, `GET /mastery`, `GET /reviews` | Returns learner-owned rows. Mastery ranks weak topics first and reports source and topic titles, graded and low-score counts, and the weakness flag (`document_id` optional). `GET /reviews` returns persisted spaced-repetition rows ordered by `due_at.asc,topic_id.asc`, with optional `due_only` and `document_id` filters plus `stage`, `interval_days`, and `is_due`. |
 | `GET /documents/{id}/pdf`, `GET /documents/{id}/chunks/{chunk_id}` | Opens the owned private PDF or exact extracted passage. |
 | `POST /questions`, `POST /attempts`, `POST /ask` | Generates a verified question, stores a graded attempt, or returns a cited answer or source refusal. Service errors expose a safe message and stable code. |
 | `POST /transcribe` | Transcribes one spoken answer on a ready owned source and returns editable text. Audio is never stored. |
@@ -109,9 +109,10 @@ uv run --directory apps/api python -m scripts.check_qa
 uv run --directory apps/api python -m scripts.check_scans
 uv run --directory apps/api python -m scripts.check_voice
 uv run --directory apps/api python -m scripts.check_adaptive
+uv run --directory apps/api python -m scripts.check_reviews
 ```
 
-`check_scans` verifies scan and photo fixtures offline, the review/confirm/retry flow with isolation and deletion on the test database, and live Spark multimodal transcription of a scan and a photo. `check_voice` verifies WAV validation, error mapping, and the DTO boundary offline, ownership and zero persistence on the test database, and live transcription of locally synthesized speech. `check_adaptive` verifies server-selected difficulty, transition boundaries, repeat-question suppression, concurrent attempt serialization, duplicate question avoidance, cross-user/cross-document isolation, and live generation across `easy`, `medium`, and `hard`.
+`check_scans` verifies scan and photo fixtures offline, the review/confirm/retry flow with isolation and deletion on the test database, and live Spark multimodal transcription of a scan and a photo. `check_voice` verifies WAV validation, error mapping, and the DTO boundary offline, ownership and zero persistence on the test database, and live transcription of locally synthesized speech. `check_adaptive` verifies server-selected difficulty, transition boundaries, repeat-question suppression, concurrent attempt serialization, duplicate question avoidance, cross-user/cross-document isolation, and live generation across `easy`, `medium`, and `hard`. `check_reviews` verifies clock-controlled 1/3/7-day scheduling and `< 60` reset, exact `0`/`59`/`60`/`null` boundaries, ordinary practice preservation, historical backfill idempotency, replay/concurrent attempt safety, and two-user/two-document isolation plus deletion cleanup.
 
 `check_questions` verifies the question service on disposable fixtures (cross-owner denial, clean abstention, atomic rubric store, rubric privacy over REST) and, with `META_API_KEY`, generates all four kinds live in English and Hindi. `check_grading` verifies scoring, null-score persistence, stale-evidence failure, cross-user denial, and attempt privacy, then grades five hand-labeled answers plus injection-only and Hindi answers live. `check_qa` verifies active-document scoping and refusal projection, then matches supported EN/HI answers and unrelated, similar, and instruction-only refusals live.
 
@@ -144,7 +145,7 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 - **Supabase** hosts PostgreSQL, anonymous auth, private study material, and the versioned RLS schema.
 - **Vercel** serves the [public frontend](https://project-3treb.vercel.app). It uses Next.js, project root `apps/web`, and the monorepo npm lockfile. Store `NEXT_PUBLIC_API_URL` as a production **Config** variable and redeploy when it changes.
 - **Render** serves the [API](https://groundtutor-ai-api.onrender.com) from Docker root `apps/api`, with health check `/health`. The image provisions the pinned 118 MB quantized multilingual E5 Small model and the intfloat tokenizer at build time. Backend credentials belong in the Render environment. Set `CORS_ORIGINS` to the Vercel production origin.
-- Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, `20261212110000_ocr_review.sql`, and `20261212130000_adaptive_difficulty.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
+- Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, `20261212110000_ocr_review.sql`, `20261212130000_adaptive_difficulty.sql`, and `20261212150000_spaced_repetition.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
 
 ## First-hour verification
 

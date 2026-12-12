@@ -317,9 +317,10 @@ def test_public_dto_boundary_excludes_rubric():
     )
     assert isinstance(dto, Question)
     assert set(jsonable_encoder(dto)) == {
-        "id", "document_id", "topic_id", "kind", "language", "difficulty", "prompt",
+        "id", "document_id", "topic_id", "kind", "language", "difficulty", "mode", "prompt",
     }
     assert dto.difficulty == "medium"
+    assert dto.mode == "practice"
     serialized = dto.model_dump_json()
     for secret in ("weight", "rubric", "concept", "thylakoid", "criterion"):
         assert secret not in serialized

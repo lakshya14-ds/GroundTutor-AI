@@ -13,11 +13,21 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 import DeleteMaterial from "./delete-material";
+import DueReviews from "./due-reviews";
 import ErrorNotice from "./error-notice";
 import MasteryDashboard from "./mastery-dashboard";
 import ReviewPanel from "./review-panel";
 import StudySession from "./study-session";
-import { authConfig, tutorApi, type AuthConfig, type SourceKind, type StudyDocument, type TutorApi } from "./tutor-api";
+import {
+  authConfig,
+  tutorApi,
+  type AuthConfig,
+  type QuestionMode,
+  type Review,
+  type SourceKind,
+  type StudyDocument,
+  type TutorApi,
+} from "./tutor-api";
 
 const kinds = { text: "Pasted notes", pdf: "PDF", url: "Web page" } satisfies Record<SourceKind, string>;
 type ImportKind = SourceKind | "photo";
@@ -84,10 +94,22 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
   const [selectedId, setSelectedId] = useState<string>();
   const [page, setPage] = useState(0);
   const [showImport, setShowImport] = useState(false);
-  const [showMastery, setShowMastery] = useState(false);
-  const [practiceTarget, setPracticeTarget] = useState<{ documentId: string; topicId: string; launch: number }>();
+  const [view, setView] = useState<"study" | "reviews" | "mastery">("study");
+  const [practiceTarget, setPracticeTarget] = useState<{
+    documentId: string;
+    topicId: string;
+    mode: QuestionMode;
+    launch: number;
+  }>();
   const [libraryMessage, setLibraryMessage] = useState("");
   const libraryKey = ["learner", learnerId, "documents"];
+  const dueReviews = useQuery({
+    queryKey: ["learner", learnerId, "reviews", "count"],
+    queryFn: ({ signal }) => api.get<Review[]>("/reviews?due_only=true&limit=51&offset=0", signal),
+  });
+  const dueCountLabel = dueReviews.data
+    ? (dueReviews.data.length > 50 ? "50+" : String(dueReviews.data.length))
+    : null;
   const documents = useQuery({
     queryKey: [...libraryKey, "page", page],
     queryFn: ({ signal }) => api.get<StudyDocument[]>(`/documents?limit=${pageSize + 1}&offset=${page * pageSize}`, signal),
@@ -122,6 +144,7 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
     setLibraryMessage("Material deleted.");
     void queries.invalidateQueries(pages);
     void queries.invalidateQueries({ queryKey: ["learner", learnerId, "mastery"] });
+    void queries.invalidateQueries({ queryKey: ["learner", learnerId, "reviews"] });
   }
 
   return (
@@ -135,19 +158,56 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
           </select>
         </Field>
       </div>
-      <nav className="mb-5 flex gap-2" aria-label="Workspace view">
-        <Button variant={showMastery ? "outline" : "default"} aria-pressed={!showMastery} onClick={() => setShowMastery(false)}>Study desk</Button>
-        <Button variant={showMastery ? "default" : "outline"} aria-pressed={showMastery} onClick={() => setShowMastery(true)}>Mastery</Button>
+      <nav className="mb-5 flex flex-wrap gap-2" aria-label="Workspace view">
+        <Button variant={view === "study" ? "default" : "outline"} aria-pressed={view === "study"} onClick={() => setView("study")}>
+          Study desk
+        </Button>
+        <Button variant={view === "reviews" ? "default" : "outline"} aria-pressed={view === "reviews"} onClick={() => setView("reviews")}>
+          <span>Due reviews</span>
+          {dueCountLabel !== null && (
+            <Badge variant={view === "reviews" ? "secondary" : "outline"} className="ml-1.5">
+              {dueCountLabel}
+            </Badge>
+          )}
+        </Button>
+        <Button variant={view === "mastery" ? "default" : "outline"} aria-pressed={view === "mastery"} onClick={() => setView("mastery")}>
+          Mastery
+        </Button>
       </nav>
       <p role="status" className="sr-only">{libraryMessage}</p>
-      {showMastery && <MasteryDashboard api={api} learnerId={learnerId} onPractice={(topic) => {
+      {view === "reviews" && (
+        <DueReviews
+          api={api}
+          learnerId={learnerId}
+          onStartReview={(review) => {
+            setSelectedId(review.document_id);
+            setPracticeTarget((previous) => ({
+              documentId: review.document_id,
+              topicId: review.topic_id,
+              mode: "review",
+              launch: (previous?.launch ?? 0) + 1,
+            }));
+            setView("study");
+          }}
+          onReturnToStudy={() => {
+            setPracticeTarget((previous) =>
+              previous ? { ...previous, mode: "practice" } : undefined,
+            );
+            setView("study");
+          }}
+        />
+      )}
+      {view === "mastery" && <MasteryDashboard api={api} learnerId={learnerId} onPractice={(topic) => {
         setSelectedId(topic.document_id);
         setPracticeTarget((previous) => ({
-          documentId: topic.document_id, topicId: topic.topic_id, launch: (previous?.launch ?? 0) + 1,
+          documentId: topic.document_id,
+          topicId: topic.topic_id,
+          mode: "practice",
+          launch: (previous?.launch ?? 0) + 1,
         }));
-        setShowMastery(false);
+        setView("study");
       }} />}
-      <div className={cn("workspace-grid", showMastery && "hidden!")}>
+      <div className={cn("workspace-grid", view !== "study" && "hidden!")}>
         <Card className="library">
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle role="heading" aria-level={2}>Your material</CardTitle>
@@ -216,8 +276,21 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
                 onContinue={() => prepare.mutate(document.id)} continuing={prepare.isPending}
                 continueError={document.id === prepare.variables ? prepare.error : null} />}
             {document.status === "ready" &&
-              <StudySession key={`${document.id}:${language}:${practiceTarget?.launch ?? 0}`} document={document}
-                language={language} learnerId={learnerId} api={api} preferredTopicId={practiceTarget?.topicId} />}
+              <StudySession
+                key={`${document.id}:${language}:${practiceTarget?.launch ?? 0}`}
+                document={document}
+                language={language}
+                learnerId={learnerId}
+                api={api}
+                preferredTopicId={practiceTarget?.documentId === document.id ? practiceTarget.topicId : undefined}
+                initialQuestionMode={practiceTarget?.documentId === document.id ? practiceTarget.mode : "practice"}
+                onOpenReviews={() => setView("reviews")}
+                onExitReviewMode={() =>
+                  setPracticeTarget((previous) =>
+                    previous ? { ...previous, mode: "practice" } : undefined,
+                  )
+                }
+              />}
           </Card>}
         </div>
       </div>

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.config import Settings
 from app.limits import LimitRequestBody
+from app.reviews import Clock, utc_now
 from app.routes import router
 
 
@@ -15,10 +16,11 @@ class Health(BaseModel):
     status: Literal["ok"] = "ok"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, clock: Clock | None = None) -> FastAPI:
     config = settings or Settings.from_env()
     api = FastAPI(title="GroundTutor AI", version="0.2.0")
     api.state.settings = config
+    api.state.clock = clock or utc_now
     api.add_middleware(LimitRequestBody)
     api.add_middleware(
         CORSMiddleware,

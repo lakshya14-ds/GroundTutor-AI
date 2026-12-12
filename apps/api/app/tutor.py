@@ -3,6 +3,7 @@
 import asyncio
 import os
 from collections.abc import Callable
+from datetime import datetime
 from functools import cache
 from threading import Lock
 from uuid import UUID
@@ -44,6 +45,7 @@ from app.retrieval.chunking import build_windows
 from app.retrieval.embeddings import E5OnnxEncoder
 from app.retrieval.errors import RetrievalError
 from app.retrieval.tokenizer import E5WindowTokenizer
+from app.reviews import ReviewError
 from app.smoke import DEFAULT_MODEL
 from app.topics import MetaSparkClient, TopicContext, extract_topics
 from app.voice import MetaVoiceClient, VoiceError, transcribe_audio
@@ -55,17 +57,17 @@ def error_response(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status, {"code": code, "message": message})
 
 
-def run[T](operation: Callable[..., T], *args) -> T:
+def run[T](operation: Callable[..., T], *args, **kwargs) -> T:
     dsn = os.getenv("DATABASE_URL")
     key = os.getenv("META_API_KEY")
     if not dsn or not key:
         raise error_response(503, "tutor_unavailable", "The tutor is temporarily unavailable.")
     try:
         with psycopg.connect(dsn, sslmode="require", connect_timeout=10, autocommit=True) as db:
-            return operation(db, key, os.getenv("META_SPARK_MODEL") or DEFAULT_MODEL, *args)
-    except (GradingError, QuestionError, QAError, RetrievalError, IngestionError, OcrError, VoiceError) as error:
+            return operation(db, key, os.getenv("META_SPARK_MODEL") or DEFAULT_MODEL, *args, **kwargs)
+    except (GradingError, QuestionError, QAError, RetrievalError, IngestionError, OcrError, VoiceError, ReviewError) as error:
         status = 422
-        if error.code in {"indexing_aborted", "grading_stale", "review_conflict"}:
+        if error.code in {"indexing_aborted", "grading_stale", "review_conflict", "review_not_due", "review_stale"}:
             status = 409
         elif error.code.endswith("_unavailable"):
             status = 503
@@ -349,18 +351,22 @@ def retry_review_page(
 
 
 def create_question(
-    db: psycopg.Connection, key: str, model: str, owner: UUID, data: QuestionRequest
+    db: psycopg.Connection, key: str, model: str, owner: UUID, data: QuestionRequest,
+    *, now: datetime | None = None,
 ) -> Question:
     return indexing.create_question(
-        db, owner_id=owner, **data.model_dump(), client=MetaSparkQuestionClient(api_key=key, model=model)
+        db, owner_id=owner, **data.model_dump(), now=now,
+        client=MetaSparkQuestionClient(api_key=key, model=model),
     )
 
 
 def grade_attempt(
-    db: psycopg.Connection, key: str, model: str, owner: UUID, data: AttemptRequest
+    db: psycopg.Connection, key: str, model: str, owner: UUID, data: AttemptRequest,
+    *, now: datetime | None = None,
 ) -> Attempt:
     return indexing.grade_attempt(
-        db, owner_id=owner, **data.model_dump(), client=MetaSparkGradingClient(api_key=key, model=model)
+        db, owner_id=owner, **data.model_dump(), now=now,
+        client=MetaSparkGradingClient(api_key=key, model=model),
     )
 
 

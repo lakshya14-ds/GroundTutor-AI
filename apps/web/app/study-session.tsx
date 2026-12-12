@@ -14,7 +14,20 @@ import { Textarea } from "@/components/ui/textarea";
 import ErrorNotice from "./error-notice";
 import VoiceRecorder from "./voice-recorder";
 import type {
-  AskResult, Attempt, Difficulty, Evidence, Language, Mastery, Question, QuestionKind, SourceChunk, StudyDocument, Topic, TutorApi,
+  AskResult,
+  Attempt,
+  Difficulty,
+  Evidence,
+  Language,
+  Mastery,
+  Question,
+  QuestionKind,
+  QuestionMode,
+  Review,
+  SourceChunk,
+  StudyDocument,
+  Topic,
+  TutorApi,
 } from "./tutor-api";
 
 const PdfSource = dynamic(() => import("./pdf-source"), {
@@ -28,9 +41,27 @@ const difficulties = {
   easy: "Easy", medium: "Medium", hard: "Hard",
 } satisfies Record<Difficulty, string>;
 
+function formatLocalDateTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 type Props = { document: StudyDocument; language: Language; learnerId: string; api: TutorApi };
 
-export default function StudySession({ api, document, language, learnerId, preferredTopicId }: Props & { preferredTopicId?: string }) {
+export default function StudySession({
+  api,
+  document,
+  language,
+  learnerId,
+  preferredTopicId,
+  initialQuestionMode = "practice",
+  onOpenReviews,
+  onExitReviewMode,
+}: Props & {
+  preferredTopicId?: string;
+  initialQuestionMode?: QuestionMode;
+  onOpenReviews?: () => void;
+  onExitReviewMode?: () => void;
+}) {
   const [mode, setMode] = useState<"practice" | "ask">("practice");
   const [citation, setCitation] = useState<Evidence>();
   const openCitation = (item: Evidence) => setCitation({ ...item });
@@ -42,7 +73,19 @@ export default function StudySession({ api, document, language, learnerId, prefe
         <Button variant={mode === "ask" ? "default" : "outline"} aria-pressed={mode === "ask"}
           onClick={() => { setMode("ask"); setCitation(undefined); }}>Ask the source</Button>
       </div>
-      <div hidden={mode !== "practice"}><Practice {...{ document, language, learnerId, api, openCitation, preferredTopicId }} /></div>
+      <div hidden={mode !== "practice"}>
+        <Practice
+          document={document}
+          language={language}
+          learnerId={learnerId}
+          api={api}
+          openCitation={openCitation}
+          preferredTopicId={preferredTopicId}
+          initialQuestionMode={initialQuestionMode}
+          onOpenReviews={onOpenReviews}
+          onExitReviewMode={onExitReviewMode}
+        />
+      </div>
       <div hidden={mode !== "ask"}><Ask {...{ document, language, api, openCitation }} /></div>
       {citation && <SourceViewer api={api} learnerId={learnerId} document={document} citation={citation}
         close={() => setCitation(undefined)} />}
@@ -50,9 +93,22 @@ export default function StudySession({ api, document, language, learnerId, prefe
   );
 }
 
-function Practice({ api, document, language, learnerId, openCitation, preferredTopicId }: Props & {
+function Practice({
+  api,
+  document,
+  language,
+  learnerId,
+  openCitation,
+  preferredTopicId,
+  initialQuestionMode = "practice",
+  onOpenReviews,
+  onExitReviewMode,
+}: Props & {
   openCitation: (item: Evidence) => void;
   preferredTopicId?: string;
+  initialQuestionMode?: QuestionMode;
+  onOpenReviews?: () => void;
+  onExitReviewMode?: () => void;
 }) {
   const queries = useQueryClient();
   const topics = useQuery({
@@ -63,15 +119,27 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
     queryKey: ["learner", learnerId, "mastery", document.id],
     queryFn: ({ signal }) => api.get<Mastery[]>(`/mastery?document_id=${document.id}`, signal),
   });
+  const reviews = useQuery({
+    queryKey: ["learner", learnerId, "reviews", "document", document.id],
+    queryFn: ({ signal }) => api.get<Review[]>(`/reviews?document_id=${document.id}`, signal),
+  });
   const weak = new Set(mastery.data?.filter((row) => row.is_weak).map((row) => row.topic_id));
   const ranked = (topics.data ?? []).toSorted((first, second) => Number(weak.has(second.id)) - Number(weak.has(first.id)));
   const [topicId, setTopic] = useState(preferredTopicId ?? "");
   const selectedTopic = ranked.find((topic) => topic.id === topicId) ?? ranked[0];
   const [kind, setKind] = useState<QuestionKind>("causal");
+  const [questionMode, setQuestionMode] = useState<QuestionMode>(initialQuestionMode);
   const [answer, setAnswer] = useState("");
   const [pendingTranscript, setPendingTranscript] = useState<string | null>(null);
   const question = useMutation({
-    mutationFn: () => api.post<Question>("/questions", { document_id: document.id, topic_id: selectedTopic?.id, kind, language }),
+    mutationFn: () =>
+      api.post<Question>("/questions", {
+        document_id: document.id,
+        topic_id: selectedTopic?.id,
+        kind,
+        language,
+        mode: questionMode,
+      }),
     onSuccess: () => { setAnswer(""); setPendingTranscript(null); attempt.reset(); },
   });
   const attempt = useMutation({
@@ -80,23 +148,70 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
       if (result.score !== null) {
         void queries.invalidateQueries({ queryKey: ["learner", learnerId, "mastery"] });
         void queries.invalidateQueries({ queryKey: ["learner", learnerId, "topics", document.id] });
+        void queries.invalidateQueries({ queryKey: ["learner", learnerId, "reviews"] });
       }
     },
   });
   const activeQuestion = question.data;
   const feedback = attempt.data;
+  const reviewCompleted =
+    questionMode === "review" && activeQuestion?.mode === "review" && !!feedback && feedback.score !== null;
+  const topicReview = reviews.data?.find((row) => row.topic_id === selectedTopic?.id);
   const topicDifficulty: Difficulty =
     mastery.data?.find((row) => row.topic_id === selectedTopic?.id)?.difficulty ??
     selectedTopic?.difficulty ??
     "medium";
+
+  function returnToPractice() {
+    setQuestionMode("practice");
+    question.reset();
+    attempt.reset();
+    setAnswer("");
+    setPendingTranscript(null);
+    onExitReviewMode?.();
+  }
+
   return (
     <div className="flex flex-col gap-5">
+      {questionMode === "review" && !reviewCompleted && (
+        <Alert role="status">
+          <AlertTitle>Scheduled due review</AlertTitle>
+          <AlertDescription className="flex flex-col items-start gap-2">
+            <span>
+              A scored answer updates your 1, 3, then 7-day cadence (60 or higher advances; below 60 resets to 1 day).
+              Generating a question or recording voice does not change the schedule.
+            </span>
+            <span className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={returnToPractice}>
+                Return to ordinary practice
+              </Button>
+              {onOpenReviews && (
+                <Button type="button" size="sm" variant="outline" onClick={onOpenReviews}>
+                  Due reviews queue
+                </Button>
+              )}
+            </span>
+          </AlertDescription>
+        </Alert>
+      )}
       <form onSubmit={(event) => { event.preventDefault(); question.mutate(); }}>
         <fieldset disabled={!selectedTopic || mastery.isPending || question.isPending || attempt.isPending}>
           <FieldGroup className="practice-controls">
             <Field>
               <FieldLabel htmlFor="topic">Topic</FieldLabel>
-              <select id="topic" value={selectedTopic?.id ?? ""} onChange={(event) => setTopic(event.target.value)}>
+              <select
+                id="topic"
+                value={selectedTopic?.id ?? ""}
+                onChange={(event) => {
+                  setTopic(event.target.value);
+                  if (questionMode === "review") {
+                    setQuestionMode("practice");
+                    question.reset();
+                    attempt.reset();
+                    onExitReviewMode?.();
+                  }
+                }}
+              >
                 {!topics.data?.length && <option value="">{topics.isPending ? "Loading topics…" : "No topics available"}</option>}
                 {ranked.map((topic) => <option key={topic.id} value={topic.id}>{topic.title}{weak.has(topic.id) ? " · Needs practice" : ""}</option>)}
               </select>
@@ -107,7 +222,17 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
                 {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </Field>
-            <Button type="submit">{question.isPending ? "Writing question…" : activeQuestion ? "New question" : "Generate question"}</Button>
+            <Button type="submit" disabled={reviewCompleted}>
+              {question.isPending
+                ? "Writing question…"
+                : questionMode === "review"
+                  ? activeQuestion?.mode === "review"
+                    ? "New review question"
+                    : "Start review question"
+                  : activeQuestion
+                    ? "New question"
+                    : "Generate question"}
+            </Button>
           </FieldGroup>
         </fieldset>
       </form>
@@ -129,6 +254,7 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
       }}>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">Difficulty: {difficulties[activeQuestion.difficulty]}</Badge>
+          {activeQuestion.mode === "review" && <Badge variant="default">Due review</Badge>}
           <span className="text-xs text-muted-foreground">{kinds[activeQuestion.kind]}</span>
         </div>
         <p className="question-prompt" lang={activeQuestion.language}>{activeQuestion.prompt}</p>
@@ -179,6 +305,42 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="readable-text" lang={language}>{feedback.feedback}</p>
+          {activeQuestion?.mode === "review" && (
+            <Alert role="status">
+              <AlertTitle>
+                {feedback.score === null
+                  ? "Schedule unchanged"
+                  : feedback.score >= 60
+                    ? "Review completed"
+                    : "Review reset to 1 day"}
+              </AlertTitle>
+              <AlertDescription className="flex flex-col items-start gap-2">
+                {feedback.score === null ? (
+                  <span>
+                    This answer could not be graded, so your review remains due and retryable. Edit your answer and submit again.
+                  </span>
+                ) : reviews.isFetching ? (
+                  <span>Updating your next due date…</span>
+                ) : topicReview ? (
+                  <span>
+                    Next review scheduled for {formatLocalDateTime(topicReview.due_at)} ({topicReview.interval_days}-day step).
+                  </span>
+                ) : null}
+                {feedback.score !== null && (
+                  <span className="flex flex-wrap gap-2">
+                    {onOpenReviews && (
+                      <Button type="button" size="sm" variant="outline" onClick={onOpenReviews}>
+                        View due reviews
+                      </Button>
+                    )}
+                    <Button type="button" size="sm" variant="outline" onClick={returnToPractice}>
+                      Return to ordinary practice
+                    </Button>
+                  </span>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
           <EvidenceList evidence={feedback.evidence} open={openCitation} />
         </CardContent>
       </Card>}

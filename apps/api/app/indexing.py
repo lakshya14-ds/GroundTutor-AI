@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg import Connection
+from psycopg import errors as pg_errors
 
 from app.contracts import (
     AskResult,
@@ -26,6 +28,7 @@ from app.contracts import (
     Difficulty,
     Evidence,
     Question,
+    QuestionMode,
     ReviewPage,
     ReviewSpan,
 )
@@ -53,6 +56,7 @@ from app.retrieval.chunking import RetrievalWindow, stable_chunk_id
 from app.retrieval.embeddings import PassageEncoder
 from app.retrieval.errors import RetrievalError
 from app.retrieval.search import hybrid_search, lexical_candidates, vector_literal
+from app.reviews import ReviewError, ensure_utc, is_review_due, utc_now
 from app.topics import GroundedTopic
 
 DocumentStatus = Literal["pending", "processing", "needs_review", "ready", "failed"]
@@ -61,6 +65,8 @@ LEXICAL_EXPANSION_HITS = 4
 
 _ABORTED_MESSAGE = "The source changed during processing. Retry the import."
 _MISSING_MESSAGE = "The source document is no longer available."
+_REVIEW_NOT_DUE_MESSAGE = "This topic does not have a due scheduled review right now."
+_REVIEW_STALE_MESSAGE = "This scheduled review has already changed or been completed."
 _LEVEL_UP: dict[Difficulty, Difficulty] = {"easy": "medium", "medium": "hard", "hard": "hard"}
 _LEVEL_DOWN: dict[Difficulty, Difficulty] = {"hard": "medium", "medium": "easy", "easy": "easy"}
 
@@ -405,6 +411,27 @@ def build_rubric_payload(question: GeneratedQuestion) -> dict:
     }
 
 
+def load_due_review_cycle(
+    conn: Connection,
+    *,
+    owner_id: UUID,
+    document_id: UUID,
+    topic_id: UUID,
+    now: datetime | None = None,
+) -> UUID:
+    """Return the active due review cycle ID or raise ``ReviewError``."""
+    current = ensure_utc(now or utc_now())
+    row = conn.execute(
+        """select cycle_id, due_at
+             from public.reviews
+            where owner_id = %s and document_id = %s and topic_id = %s""",
+        (owner_id, document_id, topic_id),
+    ).fetchone()
+    if row is None or not is_review_due(ensure_utc(row[1]), now=current):
+        raise ReviewError("review_not_due", _REVIEW_NOT_DUE_MESSAGE)
+    return row[0]
+
+
 def store_question(
     conn: Connection,
     *,
@@ -412,13 +439,16 @@ def store_question(
     owner_id: UUID,
     topic_id: UUID,
     question: GeneratedQuestion,
+    review_cycle_id: UUID | None = None,
+    now: datetime | None = None,
 ) -> UUID:
     """Persist one public question plus its private rubric atomically.
 
     Re-locks the document, rechecks the topic and every cited chunk under the
-    same owner and document, then inserts both rows in one transaction. Any
-    failure rolls back both rows. Commits on success, even when the caller
-    already holds an open transaction.
+    same owner and document, re-verifies any attached due review cycle under
+    lock, then inserts both rows in one transaction. Any failure rolls back
+    both rows. Commits on success, even when the caller already holds an open
+    transaction.
     """
     if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
         raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
@@ -430,6 +460,7 @@ def store_question(
     if question.difficulty not in ("easy", "medium", "hard"):
         raise ValueError("unknown difficulty")
     question_id = uuid4()
+    current = ensure_utc(now or utc_now()) if review_cycle_id is not None else None
     with conn.transaction():
         _lock_document(conn, document_id=document_id, owner_id=owner_id)
         topic = conn.execute(
@@ -439,6 +470,20 @@ def store_question(
         ).fetchone()
         if topic is None:
             raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        if review_cycle_id is not None and current is not None:
+            rev = conn.execute(
+                """select cycle_id, due_at
+                     from public.reviews
+                    where owner_id = %s and document_id = %s and topic_id = %s
+                    for update""",
+                (owner_id, document_id, topic_id),
+            ).fetchone()
+            if (
+                rev is None
+                or rev[0] != review_cycle_id
+                or not is_review_due(ensure_utc(rev[1]), now=current)
+            ):
+                raise ReviewError("review_not_due", _REVIEW_NOT_DUE_MESSAGE)
         existing = conn.execute(
             """select prompt from public.questions
                 where owner_id = %s and document_id = %s and topic_id = %s
@@ -461,11 +506,12 @@ def store_question(
             raise RetrievalError("indexing_aborted", _ABORTED_MESSAGE)
         conn.execute(
             """insert into public.questions
-                 (id, document_id, owner_id, topic_id, kind, language, difficulty, prompt)
-               values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                 (id, document_id, owner_id, topic_id, kind, language, difficulty, prompt, review_cycle_id)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (
                 question_id, document_id, owner_id, topic_id,
-                question.kind, question.language, question.difficulty, question.prompt,
+                question.kind, question.language, question.difficulty,
+                question.prompt, review_cycle_id,
             ),
         )
         conn.execute(
@@ -485,6 +531,7 @@ def project_question(
     language: str,
     prompt: str,
     difficulty: str = DEFAULT_DIFFICULTY,
+    mode: QuestionMode = "practice",
 ) -> Question:
     """Project stored values onto the public Question DTO (rubric excluded)."""
     return Question(
@@ -494,6 +541,7 @@ def project_question(
         kind=kind,  # type: ignore[arg-type]
         language=language,  # type: ignore[arg-type]
         difficulty=difficulty,  # type: ignore[arg-type]
+        mode=mode,
         prompt=prompt,
     )
 
@@ -506,15 +554,20 @@ def create_question(
     topic_id: UUID,
     kind: str,
     language: str,
+    mode: QuestionMode = "practice",
+    now: datetime | None = None,
     client,
 ) -> Question:
     """Generate, verify, and persist one question through the trusted seam.
 
     Selects difficulty from persisted topic mastery on the server, loads
-    scoped topic evidence and recent saved prompts, generates with bounded
-    retry, abstains on insufficient or exhausted material, and returns the
-    public DTO. Nothing is persisted until validated, distinct, and verified.
+    scoped topic evidence and recent saved prompts, attaches an active due
+    review cycle when ``mode == 'review'``, generates with bounded retry,
+    abstains on insufficient or exhausted material, and returns the public DTO.
+    Nothing is persisted until validated, distinct, and verified.
     """
+    if mode not in ("practice", "review"):
+        raise ValueError("unknown question mode")
     _, contexts = load_topic_context(
         conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id
     )
@@ -522,6 +575,13 @@ def create_question(
         raise QuestionError(
             "question_abstained", "There is not enough material for a question."
         )
+    review_cycle_id = (
+        load_due_review_cycle(
+            conn, owner_id=owner_id, document_id=document_id, topic_id=topic_id, now=now
+        )
+        if mode == "review"
+        else None
+    )
     difficulty = load_topic_difficulty(
         conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id
     )
@@ -538,7 +598,7 @@ def create_question(
     )
     question_id = store_question(
         conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id,
-        question=generated,
+        question=generated, review_cycle_id=review_cycle_id, now=now,
     )
     return project_question(
         question_id=question_id,
@@ -547,6 +607,7 @@ def create_question(
         kind=generated.kind,
         language=generated.language,
         difficulty=generated.difficulty,
+        mode=mode,
         prompt=generated.prompt,
     )
 
@@ -563,6 +624,7 @@ class GradableQuestion:
     prompt: str
     criteria: list[SavedCriterion]
     contexts: dict[UUID, QuestionContext]
+    review_cycle_id: UUID | None = None
 
 
 _STALE_MESSAGE = "This question can no longer be graded against its source."
@@ -616,23 +678,43 @@ def _validate_stored_rubric(rubric: object) -> list[dict]:
 
 
 def load_gradable(
-    conn: Connection, *, owner_id: UUID, question_id: UUID
+    conn: Connection,
+    *,
+    owner_id: UUID,
+    question_id: UUID,
+    now: datetime | None = None,
 ) -> GradableQuestion:
     """Load the owned question, private rubric, and revalidated evidence.
 
     Scopes everything by learner and document, reloads cited chunks from
-    current canonical text, and takes locators from trusted records. Missing,
-    stale, or inconsistent evidence raises a typed failure with no score.
+    current canonical text, validates any attached scheduled review cycle is
+    still current and due, and takes locators from trusted records. Missing,
+    stale, or inconsistent state raises a typed failure with no score.
     """
     if not isinstance(owner_id, UUID) or not isinstance(question_id, UUID):
         raise TypeError("owner_id and question_id must be UUIDs from the trusted context")
     row = conn.execute(
-        """select id, document_id, topic_id, kind, language, prompt
+        """select id, document_id, topic_id, kind, language, prompt, review_cycle_id
              from public.questions where id = %s and owner_id = %s""",
         (question_id, owner_id),
     ).fetchone()
     if row is None:
         raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+    review_cycle_id = row[6]
+    if review_cycle_id is not None:
+        current = ensure_utc(now or utc_now())
+        rev = conn.execute(
+            """select cycle_id, due_at
+                 from public.reviews
+                where owner_id = %s and document_id = %s and topic_id = %s""",
+            (owner_id, row[1], row[2]),
+        ).fetchone()
+        if (
+            rev is None
+            or rev[0] != review_cycle_id
+            or not is_review_due(ensure_utc(rev[1]), now=current)
+        ):
+            raise ReviewError("review_stale", _REVIEW_STALE_MESSAGE)
     rubric_row = conn.execute(
         "select rubric from private.question_rubrics where question_id = %s",
         (question_id,),
@@ -676,6 +758,7 @@ def load_gradable(
     return GradableQuestion(
         question_id=row[0], document_id=row[1], topic_id=row[2], kind=row[3],
         language=row[4], prompt=row[5], criteria=criteria, contexts=contexts,
+        review_cycle_id=review_cycle_id,
     )
 
 
@@ -708,12 +791,14 @@ def store_attempt(
     document_id: UUID,
     answer: str,
     graded: GradedAnswer,
+    now: datetime | None = None,
 ) -> UUID:
     """Persist one validated attempt atomically; rechecks evidence first.
 
-    Re-locks the question and document, rechecks every cited chunk ID and
-    quote against current canonical text, then inserts the attempt with the
-    Python-computed score and learner-safe feedback. Any failure rolls back.
+    Re-locks the document, topic, question, and any scheduled review cycle
+    in strict lock order, rechecks every cited chunk ID and quote against
+    current canonical text, then inserts the attempt with the explicit UTC
+    completion timestamp and Python-computed score. Any failure rolls back.
     """
     if not isinstance(owner_id, UUID) or not isinstance(question_id, UUID):
         raise TypeError("owner_id and question_id must be UUIDs from the trusted context")
@@ -724,11 +809,12 @@ def store_attempt(
     cited = [item.chunk_id for grade in graded.grades for item in grade.evidence]
     quotes = [item.quote for grade in graded.grades for item in grade.evidence]
     attempt_id = uuid4()
+    completed_at = ensure_utc(now or utc_now())
     with conn.transaction():
-        # Lock in strict documents -> topics -> questions order to match triggers.
+        # Lock in strict documents -> topics -> questions -> reviews order to match triggers.
         _lock_document(conn, document_id=document_id, owner_id=owner_id)
         question_meta = conn.execute(
-            "select topic_id, document_id from public.questions"
+            "select topic_id, document_id, review_cycle_id from public.questions"
             " where id = %s and owner_id = %s",
             (question_id, owner_id),
         ).fetchone()
@@ -742,12 +828,27 @@ def store_attempt(
         if topic is None:
             raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
         question = conn.execute(
-            "select id, document_id from public.questions"
+            "select id, document_id, review_cycle_id from public.questions"
             " where id = %s and document_id = %s and owner_id = %s for update",
             (question_id, document_id, owner_id),
         ).fetchone()
         if question is None:
             raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        review_cycle_id = question[2]
+        if review_cycle_id is not None:
+            rev = conn.execute(
+                """select cycle_id, due_at
+                     from public.reviews
+                    where owner_id = %s and document_id = %s and topic_id = %s
+                    for update""",
+                (owner_id, document_id, question_meta[0]),
+            ).fetchone()
+            if (
+                rev is None
+                or rev[0] != review_cycle_id
+                or not is_review_due(ensure_utc(rev[1]), now=completed_at)
+            ):
+                raise ReviewError("review_stale", _REVIEW_STALE_MESSAGE)
         rows = conn.execute(
             "select id, content from public.chunks"
             " where id = any(%s) and document_id = %s and owner_id = %s",
@@ -759,15 +860,20 @@ def store_attempt(
         for chunk_id, quote in zip(cited, quotes, strict=True):
             if quote not in contents[chunk_id]:
                 raise GradingError("grading_stale", _STALE_MESSAGE)
-        conn.execute(
-            """insert into public.attempts
-                 (id, document_id, owner_id, question_id, answer, score, feedback)
-               values (%s, %s, %s, %s, %s, %s, %s)""",
-            (
-                attempt_id, document_id, owner_id, question_id, answer,
-                graded.score, json.dumps(build_feedback_payload(graded)),
-            ),
-        )
+        try:
+            conn.execute(
+                """insert into public.attempts
+                     (id, document_id, owner_id, question_id, answer, score, feedback, created_at)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (
+                    attempt_id, document_id, owner_id, question_id, answer,
+                    graded.score, json.dumps(build_feedback_payload(graded)), completed_at,
+                ),
+            )
+        except pg_errors.RaiseException as exc:
+            if "review_stale" in str(exc):
+                raise ReviewError("review_stale", _REVIEW_STALE_MESSAGE) from None
+            raise
     conn.commit()
     return attempt_id
 
@@ -805,22 +911,24 @@ def grade_attempt(
     owner_id: UUID,
     question_id: UUID,
     answer: str,
+    now: datetime | None = None,
     client,
 ) -> Attempt:
     """Grade one answer through the trusted seam and persist the attempt.
 
-    Loads the saved rubric with revalidated evidence, grades with at most one
-    retry, and stores the validated attempt. Stale evidence and provider
-    failures persist nothing; ungradable answers persist with a null score.
+    Loads the saved rubric with revalidated evidence, checks any attached
+    review cycle, grades with at most one retry, and stores the validated
+    attempt at ``now``. Stale evidence, stale reviews, and provider failures
+    persist nothing; ungradable answers persist with a null score.
     """
-    bundle = load_gradable(conn, owner_id=owner_id, question_id=question_id)
+    bundle = load_gradable(conn, owner_id=owner_id, question_id=question_id, now=now)
     graded = grade_answer(
         bundle.prompt, bundle.criteria, bundle.contexts, answer,
         language=bundle.language, client=client,
     )
     attempt_id = store_attempt(
         conn, owner_id=owner_id, question_id=bundle.question_id,
-        document_id=bundle.document_id, answer=answer, graded=graded,
+        document_id=bundle.document_id, answer=answer, graded=graded, now=now,
     )
     return project_attempt(
         attempt_id=attempt_id, question_id=bundle.question_id,

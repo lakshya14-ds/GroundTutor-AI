@@ -1,4 +1,5 @@
 from contextlib import suppress
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -33,6 +34,7 @@ from app.contracts import (
     TutorError,
 )
 from app.ocr import OcrError, photo_to_pdf, render_page
+from app.reviews import ensure_utc, interval_for_stage, is_review_due, utc_now
 from app.supabase import BUCKET, CurrentLearner, ensure_success, upstream
 
 router = APIRouter()
@@ -345,33 +347,71 @@ async def get_mastery(
     ]
 
 
+def app_now(request: Request) -> datetime:
+    clock = getattr(request.app.state, "clock", utc_now)
+    return ensure_utc(clock())
+
+
 @router.get("/reviews", tags=["practice"])
 async def get_reviews(
-    learner: CurrentLearner, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
+    request: Request,
+    learner: CurrentLearner,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    due_only: bool = False,
+    document_id: UUID | None = None,
 ) -> list[Review]:
+    now = app_now(request)
+    filters: dict[str, str] = {}
+    if document_id is not None:
+        await find_document(learner, document_id)
+        filters["document_id"] = f"eq.{document_id}"
+    if due_only:
+        filters["due_at"] = f"lte.{now.isoformat()}"
     rows = await select_owned(
-        learner, "reviews", "topic_id,document_id,due_at", limit=str(limit), offset=str(offset), order="due_at,topic_id"
+        learner, "reviews",
+        "topic_id,document_id,due_at,stage,topics!inner(title,documents!inner(title),mastery(difficulty))",
+        limit=str(limit), offset=str(offset), order="due_at.asc,topic_id.asc",
+        **filters,
     )
-    return [Review.model_validate(row) for row in rows]
+    reviews: list[Review] = []
+    for row in rows:
+        topic_meta = row["topics"]
+        stage = row.get("stage") if row.get("stage") in (1, 2, 3) else 1
+        validated = Review.model_validate(
+            {
+                "topic_id": row["topic_id"],
+                "document_id": row["document_id"],
+                "topic_title": topic_meta["title"],
+                "document_title": topic_meta["documents"]["title"],
+                "difficulty": _topic_difficulty(topic_meta),
+                "stage": stage,
+                "interval_days": interval_for_stage(stage),
+                "due_at": row["due_at"],
+                "is_due": False,
+            }
+        )
+        reviews.append(validated.model_copy(update={"is_due": is_review_due(validated.due_at, now)}))
+    return reviews
 
 
 @router.post("/questions", responses=TUTOR_ERRORS, tags=["practice"])
-async def create_question(data: QuestionRequest, learner: CurrentLearner) -> Question:
+async def create_question(request: Request, data: QuestionRequest, learner: CurrentLearner) -> Question:
     rows = await select_owned(
         learner, "topics", "id", id=f"eq.{data.topic_id}", document_id=f"eq.{data.document_id}"
     )
     if not rows:
         raise HTTPException(404, "Topic not found")
     require_ready(await find_document(learner, data.document_id))
-    return await run_in_threadpool(tutor.run, tutor.create_question, learner.session.id, data)
+    return await run_in_threadpool(tutor.run, tutor.create_question, learner.session.id, data, now=app_now(request))
 
 
 @router.post("/attempts", responses=TUTOR_ERRORS, tags=["practice"])
-async def submit_attempt(data: AttemptRequest, learner: CurrentLearner) -> Attempt:
+async def submit_attempt(request: Request, data: AttemptRequest, learner: CurrentLearner) -> Attempt:
     rows = await select_owned(learner, "questions", "id", id=f"eq.{data.question_id}")
     if not rows:
         raise HTTPException(404, "Question not found")
-    return await run_in_threadpool(tutor.run, tutor.grade_attempt, learner.session.id, data)
+    return await run_in_threadpool(tutor.run, tutor.grade_attempt, learner.session.id, data, now=app_now(request))
 
 
 @router.post("/ask", responses=TUTOR_ERRORS, tags=["practice"])

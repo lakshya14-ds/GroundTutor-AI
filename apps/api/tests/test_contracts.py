@@ -126,20 +126,40 @@ def test_question_request_rejects_client_difficulty_and_publishes_difficulty_sch
             spec = (await client.get("/openapi.json")).json()
             schemas = spec["components"]["schemas"]
             assert "difficulty" in schemas["Question"]["properties"]
+            assert "mode" in schemas["Question"]["properties"]
+            assert "mode" in schemas["QuestionRequest"]["properties"]
             assert "difficulty" in schemas["Topic"]["properties"]
             assert "difficulty" in schemas["Mastery"]["properties"]
+            for field in ("topic_title", "document_title", "difficulty", "stage", "interval_days", "due_at", "is_due"):
+                assert field in schemas["Review"]["properties"]
+            assert "cycle_id" not in schemas["Review"]["properties"]
+            assert "owner_id" not in schemas["Review"]["properties"]
             assert "difficulty" not in schemas["QuestionRequest"]["properties"]
-            bad = await client.post(
-                "/questions",
-                json={
+            for forbidden in ("stage", "due_at", "cycle_id", "owner_id"):
+                assert forbidden not in schemas["QuestionRequest"]["properties"]
+            reviews_get = spec["paths"]["/reviews"]["get"]
+            assert reviews_get["security"] == [{"HTTPBearer": []}]
+            param_names = {item["name"] for item in reviews_get["parameters"]}
+            assert {"due_only", "document_id", "limit", "offset"} <= param_names
+            for payload in (
+                {
                     "document_id": "00000000-0000-4000-8000-000000000000",
                     "topic_id": "00000000-0000-4000-8000-000000000000",
                     "kind": "causal",
                     "language": "en",
                     "difficulty": "hard",
                 },
-            )
-            assert bad.status_code == 422
-            assert any(item["type"] == "extra_forbidden" for item in bad.json()["detail"])
+                {
+                    "document_id": "00000000-0000-4000-8000-000000000000",
+                    "topic_id": "00000000-0000-4000-8000-000000000000",
+                    "kind": "causal",
+                    "language": "en",
+                    "stage": 2,
+                    "due_at": "2026-12-13T00:00:00Z",
+                },
+            ):
+                bad = await client.post("/questions", json=payload)
+                assert bad.status_code == 422
+                assert any(item["type"] == "extra_forbidden" for item in bad.json()["detail"])
 
     asyncio.run(run())

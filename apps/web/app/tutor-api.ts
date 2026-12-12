@@ -32,12 +32,25 @@ export type Mastery = {
   difficulty: Difficulty;
 };
 export type QuestionKind = "causal" | "counterfactual" | "paraphrase" | "error_diagnosis";
+export type QuestionMode = "practice" | "review";
 export type Question = {
   id: string;
   prompt: string;
   language: Language;
   difficulty: Difficulty;
   kind: QuestionKind;
+  mode: QuestionMode;
+};
+export type Review = {
+  topic_id: string;
+  document_id: string;
+  topic_title: string;
+  document_title: string;
+  difficulty: Difficulty;
+  stage: number;
+  interval_days: number;
+  due_at: string;
+  is_due: boolean;
 };
 export type Evidence = {
   chunk_id: string;
