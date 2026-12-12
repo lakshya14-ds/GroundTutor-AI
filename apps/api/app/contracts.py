@@ -62,14 +62,29 @@ class PdfDocument(Input):
         return data
 
 
-DocumentInput = Annotated[TextDocument | UrlDocument | PdfDocument, Field(discriminator="kind")]
+class PhotoDocument(Input):
+    title: Title
+    kind: Literal["photo"]
+    content_base64: Annotated[str, StringConstraints(min_length=1, max_length=PDF_BASE64_LIMIT)]
+
+    def photo_bytes(self) -> bytes:
+        try:
+            data = base64.b64decode(self.content_base64, validate=True)
+        except ValueError as error:
+            raise ValueError("Photo content must be valid base64") from error
+        if len(data) > PDF_LIMIT:
+            raise ValueError("Photo exceeds the 8 MiB limit")
+        return data
+
+
+DocumentInput = Annotated[TextDocument | UrlDocument | PdfDocument | PhotoDocument, Field(discriminator="kind")]
 
 
 class Document(BaseModel):
     id: UUID
     title: str
     kind: Literal["pdf", "text", "url"]
-    status: Literal["pending", "processing", "ready", "failed"]
+    status: Literal["pending", "processing", "needs_review", "ready", "failed"]
     created_at: datetime
 
 
@@ -160,11 +175,23 @@ class AskResult(BaseModel):
     evidence: list[Evidence]
 
 
+AUDIO_LIMIT = 6 * 1024 * 1024
+
+
 class TranscribeRequest(Input):
     document_id: UUID
     audio_base64: Annotated[str, StringConstraints(min_length=1, max_length=PDF_BASE64_LIMIT)]
-    media_type: Literal["audio/webm", "audio/wav", "audio/mpeg"]
+    media_type: Literal["audio/wav"]
     language: Language = "en"
+
+    def audio_bytes(self) -> bytes:
+        try:
+            data = base64.b64decode(self.audio_base64, validate=True)
+        except ValueError as error:
+            raise ValueError("Audio content must be valid base64") from error
+        if len(data) > AUDIO_LIMIT:
+            raise ValueError("Recording exceeds the 6 MiB limit")
+        return data
 
 
 class Transcript(BaseModel):
@@ -173,6 +200,28 @@ class Transcript(BaseModel):
 
 class FeatureUnavailable(BaseModel):
     detail: str
+
+
+class ReviewSpan(BaseModel):
+    start: int
+    end: int
+
+
+class ReviewPage(BaseModel):
+    page_number: int
+    status: Literal["needs_review", "confirmed", "skipped", "failed"]
+    draft_text: str
+    uncertain_spans: list[ReviewSpan]
+    confirmed_text: str | None
+
+
+class ReviewState(BaseModel):
+    document_id: UUID
+    pages: list[ReviewPage]
+
+
+class ReviewConfirm(Input):
+    text: Annotated[str, StringConstraints(max_length=8000)]
 
 
 class TutorErrorDetail(BaseModel):

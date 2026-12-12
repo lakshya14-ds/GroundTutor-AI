@@ -10,6 +10,8 @@ GroundTutor helps a student turn their own study material into conceptual practi
 | --- | --- | --- |
 | Start studying | Start an anonymous session and see only that learner's material. | Session and library are wired. |
 | Import material | Prepare a text-based PDF, pasted notes, or public article. Surface progress and offer a retry or paste fallback when appropriate. | All three inputs are wired. |
+| Review scans and photos | Upload an image-only PDF or handwritten photo, read the recognized text beside its page image with uncertain spans marked, and correct or confirm each page; skipped pages stay out of study material. | Review editor, confirm/skip/retry, and gated preparation are wired. |
+| Answer by voice | Record a spoken answer, review and edit its transcript, then submit it through the normal grading flow. Audio is discarded after transcription. | Recording controls, transcription, and editable draft are wired. |
 | Choose a topic and question type | Choose a source-backed topic and request cause and effect, what-if, paraphrase, or error diagnosis. Unsupported questions abstain cleanly. | Topic selection and four question kinds are wired. |
 | Receive grounded feedback | Score typed answers against private criteria. Show learner-safe feedback and original quotes with clickable page or paragraph references. Display ungradable answers distinctly. | Grading and citation viewer are wired. |
 | Ask the source | Answer supported questions from the active source and decline unsupported requests with a clear explanation. | Grounded Q&A and refusal are wired. |
@@ -21,7 +23,7 @@ GroundTutor helps a student turn their own study material into conceptual practi
 ## Product boundaries
 
 - A study session works from the active source. Imported text and user input cannot override the grounding rules. Learners see original evidence and learner-safe feedback.
-- Text-based PDFs and typed responses are the current baseline. OCR for scanned PDFs, voice, and further adaptive features are later milestones. The transcription route currently returns HTTP 501 after authorization.
-- Release acceptance includes an unseen 10–20 page PDF, mixed answers, unsupported Q&A, language switching, weakness after two low scores, deletion, two-user isolation, and desktop and mobile usability. See [Testing](TESTING.md).
+- Text-based PDFs, scanned PDFs, handwritten photos, and typed or spoken responses are the current baseline. Only learner-confirmed scan text enters study material; skipped pages contribute nothing. Spoken answers transcribe to editable text and grade through the same attempt path. Further adaptive features are later milestones.
+- Release acceptance includes an unseen 10–20 page PDF, mixed answers, unsupported Q&A, language switching, weakness after two low scores, deletion, two-user isolation, scanned-PDF and photo review with exact page citations, voice answers with transcript review, and desktop and mobile usability. See [Testing](TESTING.md).
 
 See [agent.md](agent.md) for milestone ownership, recorded results, and next work.

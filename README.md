@@ -67,17 +67,19 @@ Clients obtain the public Supabase URL and publishable key from `GET /auth/confi
 
 | Routes | Current behavior |
 | --- | --- |
-| `POST /documents` | Creates a pending study source from JSON. Send `title`, `kind`, and `text`, `url` or `content_base64` for PDF. PDFs are stored privately. |
-| `POST /documents/{id}/prepare` | Extracts, embeds, and finds topics for an owned source. The workspace calls it after upload. A failed or interrupted source can be prepared again. |
+| `POST /documents` | Creates a pending study source from JSON. Send `title`, `kind`, and `text`, `url`, `content_base64` for PDF, or `content_base64` for a photo. PDFs and photo-derived PDFs are stored privately. |
+| `POST /documents/{id}/prepare` | Extracts, embeds, and finds topics for an owned source. The workspace calls it after upload. A failed or interrupted source can be prepared again. Scanned pages park the source in `needs_review` until the learner confirms or skips each page. |
+| `GET /documents/{id}/review`, `GET /documents/{id}/review/{page}/image` | Lists per-page drafts with uncertain spans, and renders one owned page image for review. |
+| `POST /documents/{id}/review/{page}/confirm`, `/skip`, `/retry` | Confirms edited text, skips a page, or retries recognition for one owned page. |
 | `GET /documents`, `GET /documents/{id}`, `DELETE /documents/{id}` | Lists, reads and deletes owned sources. PDF deletion removes the private object before cascading the database rows. |
 | `GET /documents/{id}/topics`, `GET /mastery`, `GET /reviews` | Returns learner-owned rows. Mastery ranks weak topics first and reports source and topic titles, graded and low-score counts, and the weakness flag. Add `document_id` to scope mastery to one owned source. |
 | `GET /documents/{id}/pdf`, `GET /documents/{id}/chunks/{chunk_id}` | Opens the owned private PDF or exact extracted passage. |
 | `POST /questions`, `POST /attempts`, `POST /ask` | Generates a verified question, stores a graded attempt, or returns a cited answer or source refusal. Service errors expose a safe message and stable code. |
-| `POST /transcribe` | Validates the request and checks ownership, then returns 501. |
+| `POST /transcribe` | Transcribes one spoken answer on a ready owned source and returns editable text. Audio is never stored. |
 
-PDFs are capped at 8 MiB decoded, text at 100,000 characters, and HTTP request bodies at the base64 size for 8 MiB plus 8 KiB for JSON overhead. URL intake records HTTP(S) URLs without fetching them. Use OpenAPI at `/openapi.json` for the exact payloads.
+PDFs are capped at 8 MiB decoded, text at 100,000 characters, and HTTP request bodies at the base64 size for 8 MiB plus 8 KiB for JSON overhead. Photos accept PNG, JPEG, and WebP up to 8 MiB and 8000 px per side, and are stored as a normalized one-page private PDF. Spoken answers upload mono 16-bit WAV at 16 or 24 kHz up to 120 seconds and 6 MiB; the browser records and converts locally. URL intake records HTTP(S) URLs without fetching them. Use OpenAPI at `/openapi.json` for the exact payloads.
 
-Preparation calls the ingestion service in `apps/api/app/ingestion/`: text-based PDF pages via `pypdf` (physical page numbers), pasted notes (deterministic paragraph numbers), and public articles via Trafilatura behind an SSRF-safe fetcher (public destinations only, pinned connections, redirect/hop caps, 2 MiB streamed cap, paste fallback). Run the offline three-input check from the repo root.
+Preparation calls the ingestion service in `apps/api/app/ingestion/`: text-based PDF pages via `pypdf` (physical page numbers), pasted notes (deterministic paragraph numbers), and public articles via Trafilatura behind an SSRF-safe fetcher (public destinations only, pinned connections, redirect/hop caps, 2 MiB streamed cap, paste fallback). Pages without a usable text layer render at bounded pixel size and transcribe through Spark multimodal with one image per request and at most 20 OCR pages per document; nothing is indexed until the learner confirms each page. Run the offline three-input check from the repo root.
 
 ```powershell
 uv run --directory apps/api --locked python -m scripts.check_ingestion
@@ -104,7 +106,11 @@ uv run --directory apps/api python -m scripts.check_topics
 uv run --directory apps/api python -m scripts.check_questions
 uv run --directory apps/api python -m scripts.check_grading
 uv run --directory apps/api python -m scripts.check_qa
+uv run --directory apps/api python -m scripts.check_scans
+uv run --directory apps/api python -m scripts.check_voice
 ```
+
+`check_scans` verifies scan and photo fixtures offline, the review/confirm/retry flow with isolation and deletion on the test database, and live Spark multimodal transcription of a scan and a photo. `check_voice` verifies WAV validation, error mapping, and the DTO boundary offline, ownership and zero persistence on the test database, and live transcription of locally synthesized speech.
 
 `check_questions` verifies the question service on disposable fixtures (cross-owner denial, clean abstention, atomic rubric store, rubric privacy over REST) and, with `META_API_KEY`, generates all four kinds live in English and Hindi. `check_grading` verifies scoring, null-score persistence, stale-evidence failure, cross-user denial, and attempt privacy, then grades five hand-labeled answers plus injection-only and Hindi answers live. `check_qa` verifies active-document scoping and refusal projection, then matches supported EN/HI answers and unrelated, similar, and instruction-only refusals live.
 

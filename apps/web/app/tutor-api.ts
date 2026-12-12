@@ -8,8 +8,17 @@ export type StudyDocument = {
   id: string;
   title: string;
   kind: SourceKind;
-  status: "pending" | "processing" | "failed" | "ready";
+  status: "pending" | "processing" | "needs_review" | "failed" | "ready";
 };
+export type ReviewSpan = { start: number; end: number };
+export type ReviewPage = {
+  page_number: number;
+  status: "needs_review" | "confirmed" | "skipped" | "failed";
+  draft_text: string;
+  uncertain_spans: ReviewSpan[];
+  confirmed_text: string | null;
+};
+export type ReviewState = { document_id: string; pages: ReviewPage[] };
 export type Topic = { id: string; title: string };
 export type Mastery = {
   topic_id: string;
@@ -32,6 +41,7 @@ export type Attempt = { score: number | null; feedback: string; evidence: Eviden
 export type AskResult = { status: "answered" | "outside_source"; answer: string; evidence: Evidence[] };
 export type SourceChunk = { id: string; paragraph_number: number; content: string };
 export type AuthConfig = { supabase_url: string; supabase_publishable_key: string };
+export type Transcript = { text: string };
 
 async function request(path: string, init: RequestInit = {}) {
   let response: Response;
@@ -70,14 +80,17 @@ export function tutorApi(auth: SupabaseClient) {
     async get<T>(path: string, signal?: AbortSignal): Promise<T> {
       return (await authorized(path, signal)).json();
     },
-    async post<T>(path: string, body?: object): Promise<T> {
-      return (await authorized(path, undefined, body, "POST")).json();
+    async post<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
+      return (await authorized(path, signal, body, "POST")).json();
     },
     async deleteDocument(documentId: string) {
       await authorized(`/documents/${documentId}`, undefined, undefined, "DELETE");
     },
     async pdf(documentId: string, signal: AbortSignal): Promise<Blob> {
       return (await authorized(`/documents/${documentId}/pdf`, signal)).blob();
+    },
+    async reviewImage(documentId: string, page: number, signal: AbortSignal): Promise<Blob> {
+      return (await authorized(`/documents/${documentId}/review/${page}/image`, signal)).blob();
     },
   };
 }

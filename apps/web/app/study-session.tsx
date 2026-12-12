@@ -11,6 +11,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 
 import ErrorNotice from "./error-notice";
+import VoiceRecorder from "./voice-recorder";
 import type {
   AskResult, Attempt, Evidence, Language, Mastery, Question, QuestionKind, SourceChunk, StudyDocument, Topic, TutorApi,
 } from "./tutor-api";
@@ -64,9 +65,10 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
   const selectedTopic = ranked.find((topic) => topic.id === topicId) ?? ranked[0];
   const [kind, setKind] = useState<QuestionKind>("causal");
   const [answer, setAnswer] = useState("");
+  const [pendingTranscript, setPendingTranscript] = useState<string | null>(null);
   const question = useMutation({
     mutationFn: () => api.post<Question>("/questions", { document_id: document.id, topic_id: selectedTopic?.id, kind, language }),
-    onSuccess: () => { setAnswer(""); attempt.reset(); },
+    onSuccess: () => { setAnswer(""); setPendingTranscript(null); attempt.reset(); },
   });
   const attempt = useMutation({
     mutationFn: (data: { question_id: string; answer: string }) => api.post<Attempt>("/attempts", data),
@@ -111,6 +113,35 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
             onChange={(event) => { setAnswer(event.target.value); if (feedback || attempt.error) attempt.reset(); }}
             rows={5} required maxLength={10000} disabled={attempt.isPending || question.isPending} />
         </Field>
+        <VoiceRecorder key={activeQuestion.id} api={api} documentId={document.id}
+          language={activeQuestion.language} currentAnswer={answer}
+          disabled={question.isPending || attempt.isPending}
+          onTranscript={(text, base) => {
+            if (answer === base) {
+              setAnswer(text);
+              attempt.reset();
+            } else {
+              setPendingTranscript(text);
+            }
+          }} />
+        {pendingTranscript !== null && (
+          <Alert>
+            <AlertTitle>Your typed text changed while recording</AlertTitle>
+            <AlertDescription className="flex flex-col items-start gap-2">
+              <span>Choose which text to keep in your answer. Nothing is submitted until you press Submit answer.</span>
+              <span className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={() => {
+                  setAnswer(pendingTranscript);
+                  setPendingTranscript(null);
+                  attempt.reset();
+                }}>Use recording</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => setPendingTranscript(null)}>
+                  Keep my text
+                </Button>
+              </span>
+            </AlertDescription>
+          </Alert>
+        )}
         <Button type="submit" className="self-start" disabled={!answer.trim() || question.isPending || attempt.isPending || !!feedback}>
           {attempt.isPending ? "Checking answer…" : "Submit answer"}
         </Button>

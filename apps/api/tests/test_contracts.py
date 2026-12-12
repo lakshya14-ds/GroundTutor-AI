@@ -22,7 +22,39 @@ def test_study_routes_require_bearer_and_publish_openapi():
         paths = (await client.get("/openapi.json")).json()["paths"]
         assert paths["/documents"]["post"]["security"] == [{"HTTPBearer": []}]
         assert "503" in paths["/questions"]["post"]["responses"]
-        assert "501" in paths["/transcribe"]["post"]["responses"]
+        transcribe = paths["/transcribe"]["post"]
+        assert transcribe["security"] == [{"HTTPBearer": []}]
+        assert "409" in transcribe["responses"] and "503" in transcribe["responses"]
+        assert "501" not in transcribe["responses"]
+
+    exercise(check)
+
+
+def test_review_routes_require_bearer_and_transcribe_is_guarded():
+    async def check(client):
+        document_id = "00000000-0000-4000-8000-000000000000"
+        assert (await client.post("/transcribe", json={
+            "document_id": document_id, "audio_base64": "eA==",
+            "media_type": "audio/wav", "language": "en",
+        })).status_code == 401
+        assert (await client.get(f"/documents/{document_id}/review")).status_code == 401
+        assert (await client.get(f"/documents/{document_id}/review/1/image")).status_code == 401
+        assert (
+            await client.post(f"/documents/{document_id}/review/1/confirm", json={"text": "x"})
+        ).status_code == 401
+        assert (await client.post(f"/documents/{document_id}/review/1/skip")).status_code == 401
+        assert (await client.post(f"/documents/{document_id}/review/1/retry")).status_code == 401
+        paths = (await client.get("/openapi.json")).json()["paths"]
+        review = paths["/documents/{document_id}/review"]["get"]
+        assert review["security"] == [{"HTTPBearer": []}]
+        assert review["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+            "ReviewState"
+        )
+        confirm = paths["/documents/{document_id}/review/{page_number}/confirm"]["post"]
+        assert confirm["security"] == [{"HTTPBearer": []}]
+        assert "409" in confirm["responses"] and "503" in confirm["responses"]
+        schema = paths["/transcribe"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        assert schema["$ref"].endswith("TranscribeRequest")
 
     exercise(check)
 

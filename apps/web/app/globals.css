@@ -86,4 +86,6 @@
 .source-viewer h3 { @apply scroll-mt-5 text-lg font-semibold; }
 .source-passage { @apply rounded-lg border bg-card p-4; }
 .source-passage mark { @apply rounded-sm bg-amber-200 text-foreground; }
+.review-grid { @apply grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]; }
+.review-grid mark { @apply rounded-sm bg-amber-200 text-foreground; }
 .welcome { @apply mx-auto flex max-w-xl flex-col items-start gap-5 px-5 py-18 sm:py-24; }

@@ -20,13 +20,14 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg import Connection
 
-from app.contracts import AskResult, Attempt, Evidence, Question
+from app.contracts import AskResult, Attempt, Evidence, Question, ReviewPage, ReviewSpan
 from app.grading import (
     GradedAnswer,
     GradingError,
     SavedCriterion,
     grade_answer,
 )
+from app.ocr import OcrError, OcrStatus, validate_confirmation
 from app.qa import MAX_CONTEXT_CHARS as QA_MAX_CONTEXT_CHARS
 from app.qa import answer_question
 from app.questions import (
@@ -43,7 +44,7 @@ from app.retrieval.errors import RetrievalError
 from app.retrieval.search import hybrid_search, lexical_candidates, vector_literal
 from app.topics import GroundedTopic
 
-DocumentStatus = Literal["pending", "processing", "ready", "failed"]
+DocumentStatus = Literal["pending", "processing", "needs_review", "ready", "failed"]
 TOPIC_NAMESPACE = uuid5(NAMESPACE_URL, "groundtutor.ai/topic/v1")
 LEXICAL_EXPANSION_HITS = 4
 
@@ -152,9 +153,9 @@ def set_document_status(
     expected_from: DocumentStatus,
 ) -> None:
     """Move one owned document between statuses with compare-and-swap."""
-    if status not in ("pending", "processing", "ready", "failed"):
+    if status not in ("pending", "processing", "needs_review", "ready", "failed"):
         raise ValueError("unknown status")
-    if expected_from not in ("pending", "processing", "ready", "failed"):
+    if expected_from not in ("pending", "processing", "needs_review", "ready", "failed"):
         raise ValueError("unknown expected status")
     cursor = conn.execute(
         """update public.documents set status = %s
@@ -748,3 +749,222 @@ def answer_document_question(
                 )
             )
     return AskResult(status=answered.status, answer=answered.answer, evidence=evidence)  # type: ignore[arg-type]
+
+
+@dataclass(frozen=True)
+class ReviewRow:
+    """One persisted OCR review page with trusted ownership."""
+
+    page_number: int
+    status: str
+    draft_text: str
+    uncertain_spans: tuple[tuple[int, int], ...]
+    confirmed_text: str | None
+
+
+def _parse_spans(raw: object) -> tuple[tuple[int, int], ...]:
+    if not isinstance(raw, list):
+        return ()
+    spans: list[tuple[int, int]] = []
+    for entry in raw:
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("start"), int)
+            and isinstance(entry.get("end"), int)
+            and 0 <= entry["start"] < entry["end"]
+        ):
+            spans.append((entry["start"], entry["end"]))
+    return tuple(spans)
+
+
+def _row_to_review(row) -> ReviewRow:
+    return ReviewRow(
+        page_number=row[0],
+        status=row[1],
+        draft_text=row[2] or "",
+        uncertain_spans=_parse_spans(row[3]),
+        confirmed_text=row[4],
+    )
+
+
+def list_review_pages(
+    conn: Connection, *, document_id: UUID, owner_id: UUID
+) -> list[ReviewRow]:
+    """List persisted review pages in physical page order."""
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    rows = conn.execute(
+        """select page_number, status, draft_text, uncertain_spans, confirmed_text
+             from public.ocr_pages
+            where document_id = %s and owner_id = %s
+            order by page_number asc""",
+        (document_id, owner_id),
+    ).fetchall()
+    return [_row_to_review(row) for row in rows]
+
+
+def save_review_draft(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    page_number: int,
+    draft_text: str,
+    uncertain_spans: list[tuple[int, int]],
+    status: OcrStatus = "needs_review",
+) -> ReviewRow:
+    """Insert or refresh one review draft without touching learner decisions.
+
+    Existing ``confirmed`` and ``skipped`` rows keep their state, so resumed
+    preparation never overwrites a decision. Commits on success.
+    """
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    if page_number < 1:
+        raise ValueError("page_number must be one-based")
+    if status not in ("needs_review", "failed"):
+        raise ValueError("drafts start as needs_review or failed")
+    spans = [{"start": start, "end": end} for start, end in uncertain_spans]
+    with conn.transaction():
+        _lock_document(conn, document_id=document_id, owner_id=owner_id)
+        row = conn.execute(
+            """insert into public.ocr_pages
+                 (document_id, owner_id, page_number, status, draft_text,
+                  uncertain_spans, confirmed_text, updated_at)
+               values (%s, %s, %s, %s, %s, %s, null, now())
+               on conflict (document_id, page_number) do update set
+                 status = case
+                   when public.ocr_pages.status in ('confirmed', 'skipped')
+                   then public.ocr_pages.status else excluded.status end,
+                 draft_text = case
+                   when public.ocr_pages.status in ('confirmed', 'skipped')
+                   then public.ocr_pages.draft_text else excluded.draft_text end,
+                 uncertain_spans = case
+                   when public.ocr_pages.status in ('confirmed', 'skipped')
+                   then public.ocr_pages.uncertain_spans else excluded.uncertain_spans end,
+                 confirmed_text = case
+                   when public.ocr_pages.status in ('confirmed', 'skipped')
+                   then public.ocr_pages.confirmed_text else null end,
+                 updated_at = now()
+               returning page_number, status, draft_text, uncertain_spans, confirmed_text""",
+            (document_id, owner_id, page_number, status, draft_text, json.dumps(spans)),
+        ).fetchone()
+        assert row is not None
+    conn.commit()
+    return _row_to_review(row)
+
+
+def decide_review_page(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    page_number: int,
+    decision: str,
+    text: str | None,
+) -> ReviewRow:
+    """Apply a learner confirm/skip decision to one review page.
+
+    Confirms validate non-blank canonical text; skips record an explicit
+    no-content decision. Ready documents reject changes so indexed chunks
+    never drift from confirmed text. Commits on success.
+    """
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    confirmed = validate_confirmation(text, decision=decision)
+    with conn.transaction():
+        _lock_document(conn, document_id=document_id, owner_id=owner_id)
+        document = conn.execute(
+            "select status from public.documents where id = %s and owner_id = %s",
+            (document_id, owner_id),
+        ).fetchone()
+        if document is None:
+            raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        if document[0] == "ready":
+            raise OcrError(
+                "review_conflict",
+                "This source is already prepared. Delete it and re-import to change the text.",
+            )
+        row = conn.execute(
+            """select page_number, status, draft_text, uncertain_spans, confirmed_text
+                 from public.ocr_pages
+                where document_id = %s and owner_id = %s and page_number = %s
+                for update""",
+            (document_id, owner_id, page_number),
+        ).fetchone()
+        if row is None:
+            raise OcrError("review_invalid", "This review page no longer exists.")
+        current = _row_to_review(row)
+        if decision == "confirm":
+            assert confirmed is not None
+            if current.status == "confirmed" and current.confirmed_text == confirmed:
+                result = current
+            else:
+                updated = conn.execute(
+                    """update public.ocr_pages
+                          set status = 'confirmed', confirmed_text = %s, updated_at = now()
+                        where document_id = %s and owner_id = %s and page_number = %s
+                    returning page_number, status, draft_text, uncertain_spans, confirmed_text""",
+                    (confirmed, document_id, owner_id, page_number),
+                ).fetchone()
+                assert updated is not None
+                result = _row_to_review(updated)
+        else:
+            if current.status == "skipped":
+                result = current
+            else:
+                updated = conn.execute(
+                    """update public.ocr_pages
+                          set status = 'skipped', confirmed_text = null, updated_at = now()
+                        where document_id = %s and owner_id = %s and page_number = %s
+                    returning page_number, status, draft_text, uncertain_spans, confirmed_text""",
+                    (document_id, owner_id, page_number),
+                ).fetchone()
+                assert updated is not None
+                result = _row_to_review(updated)
+    conn.commit()
+    return result
+
+
+def unresolved_review_pages(
+    conn: Connection, *, document_id: UUID, owner_id: UUID
+) -> list[int]:
+    """Return physical page numbers still awaiting a learner decision."""
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    rows = conn.execute(
+        """select page_number from public.ocr_pages
+            where document_id = %s and owner_id = %s
+              and status in ('needs_review', 'failed')
+            order by page_number asc""",
+        (document_id, owner_id),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def confirmed_review_units(
+    conn: Connection, *, document_id: UUID, owner_id: UUID
+) -> list[tuple[int, str]]:
+    """Return ``(page_number, confirmed_text)`` pairs in page order."""
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    rows = conn.execute(
+        """select page_number, confirmed_text from public.ocr_pages
+            where document_id = %s and owner_id = %s and status = 'confirmed'
+            order by page_number asc""",
+        (document_id, owner_id),
+    ).fetchall()
+    return [(row[0], row[1]) for row in rows]
+
+
+def project_review_page(row: ReviewRow) -> ReviewPage:
+    """Project one stored review row onto the public DTO."""
+    return ReviewPage(
+        page_number=row.page_number,
+        status=row.status,  # type: ignore[arg-type]
+        draft_text=row.draft_text,
+        uncertain_spans=[
+            ReviewSpan(start=start, end=end) for start, end in row.uncertain_spans
+        ],
+        confirmed_text=row.confirmed_text,
+    )

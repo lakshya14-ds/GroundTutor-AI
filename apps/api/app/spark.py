@@ -10,6 +10,8 @@ proven client.)
 
 from __future__ import annotations
 
+import base64
+
 import httpx
 
 from app.smoke import DEFAULT_MODEL, META_ENDPOINT
@@ -33,14 +35,28 @@ def complete_structured(
     user: str,
     name: str,
     schema: dict,
+    images: list[tuple[bytes, str]] | None = None,
     model: str = DEFAULT_MODEL,
     endpoint: str = META_ENDPOINT,
     timeout_s: float = SPARK_TIMEOUT_S,
     max_completion_tokens: int = SPARK_MAX_COMPLETION_TOKENS,
 ) -> str:
-    """POST one strict-JSON completion; return the assistant content."""
+    """POST one strict-JSON completion; return the assistant content.
+
+    ``images`` holds ``(raw bytes, media type)`` pairs, sent as base64 data
+    URLs in ``image_url`` content parts on the user message only. Image parts
+    are rejected on system or developer messages, so the system instruction
+    always stays a plain string.
+    """
     if not api_key:
         raise ValueError("api_key is required")
+    user_content: str | list[dict] = user
+    if images:
+        parts: list[dict] = [{"type": "text", "text": user}]
+        for raw, media_type in images:
+            encoded = base64.b64encode(raw).decode("ascii")
+            parts.append({"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{encoded}"}})
+        user_content = parts
     try:
         response = httpx.post(
             endpoint,
@@ -49,7 +65,7 @@ def complete_structured(
                 "model": model,
                 "messages": [
                     {"role": "system", "content": system},
-                    {"role": "user", "content": user},
+                    {"role": "user", "content": user_content},
                 ],
                 "reasoning_effort": "low",
                 "max_completion_tokens": max_completion_tokens,

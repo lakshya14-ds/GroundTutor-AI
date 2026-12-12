@@ -1,7 +1,8 @@
 from contextlib import suppress
+from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app import tutor
@@ -13,12 +14,16 @@ from app.contracts import (
     AuthConfig,
     Document,
     DocumentInput,
-    FeatureUnavailable,
     Mastery,
     PdfDocument,
+    PhotoDocument,
     Question,
     QuestionRequest,
     Review,
+    ReviewConfirm,
+    ReviewPage,
+    ReviewSpan,
+    ReviewState,
     Session,
     SourceChunk,
     TextDocument,
@@ -27,6 +32,7 @@ from app.contracts import (
     Transcript,
     TutorError,
 )
+from app.ocr import OcrError, photo_to_pdf, render_page
 from app.supabase import BUCKET, CurrentLearner, ensure_success, upstream
 
 router = APIRouter()
@@ -91,6 +97,18 @@ async def create_document(data: DocumentInput, learner: CurrentLearner) -> Docum
             pdf = data.pdf_bytes()
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+    elif isinstance(data, PhotoDocument):
+        try:
+            raw = data.photo_bytes()
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        try:
+            pdf = await run_in_threadpool(photo_to_pdf, raw)
+        except OcrError as error:
+            raise HTTPException(422, error.public_message) from None
+        # A photo is stored as a one-page private PDF so citations, review,
+        # and deletion reuse the PDF path. Its page always needs OCR review.
+        row["kind"] = "pdf"
     elif isinstance(data, TextDocument):
         row["source_text"] = data.text
     else:
@@ -172,6 +190,98 @@ async def get_source_chunk(document_id: UUID, chunk_id: UUID, learner: CurrentLe
     return SourceChunk.model_validate(rows[0])
 
 
+def project_review_page(row: dict) -> ReviewPage:
+    spans = []
+    if isinstance(row.get("uncertain_spans"), list):
+        for entry in row["uncertain_spans"]:
+            if (
+                isinstance(entry, dict)
+                and isinstance(entry.get("start"), int)
+                and isinstance(entry.get("end"), int)
+                and 0 <= entry["start"] < entry["end"]
+            ):
+                spans.append(ReviewSpan(start=entry["start"], end=entry["end"]))
+    return ReviewPage(
+        page_number=row["page_number"],
+        status=row["status"],
+        draft_text=row.get("draft_text") or "",
+        uncertain_spans=spans,
+        confirmed_text=row.get("confirmed_text"),
+    )
+
+
+@router.get("/documents/{document_id}/review", tags=["documents"])
+async def get_review(document_id: UUID, learner: CurrentLearner) -> ReviewState:
+    await find_document(learner, document_id)
+    rows = await select_owned(
+        learner, "ocr_pages", "page_number,status,draft_text,uncertain_spans,confirmed_text",
+        document_id=f"eq.{document_id}", order="page_number.asc",
+    )
+    return ReviewState(
+        document_id=document_id, pages=[project_review_page(row) for row in rows]
+    )
+
+
+@router.get("/documents/{document_id}/review/{page_number}/image", tags=["documents"])
+async def get_review_image(
+    document_id: UUID, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
+) -> Response:
+    document = await find_document(learner, document_id)
+    if document.kind != "pdf":
+        raise HTTPException(404, "This document has no scanned pages.")
+    rows = await select_owned(
+        learner, "ocr_pages", "page_number", document_id=f"eq.{document_id}", page_number=f"eq.{page_number}"
+    )
+    if not rows:
+        raise HTTPException(404, "Review page not found.")
+    try:
+        image = await run_in_threadpool(
+            render_page, await download_pdf(learner, document_id), page_number
+        )
+    except OcrError as error:
+        raise HTTPException(422, error.public_message) from None
+    return Response(
+        image.data, media_type=image.media_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.post("/documents/{document_id}/review/{page_number}/confirm", responses=TUTOR_ERRORS, tags=["documents"])
+async def confirm_review_page(
+    document_id: UUID, data: ReviewConfirm, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
+) -> ReviewPage:
+    await find_document(learner, document_id)
+    return await run_in_threadpool(
+        tutor.run, tutor.decide_review_page, learner.session.id,
+        document_id, page_number, "confirm", data.text,
+    )
+
+
+@router.post("/documents/{document_id}/review/{page_number}/skip", responses=TUTOR_ERRORS, tags=["documents"])
+async def skip_review_page(
+    document_id: UUID, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
+) -> ReviewPage:
+    await find_document(learner, document_id)
+    return await run_in_threadpool(
+        tutor.run, tutor.decide_review_page, learner.session.id,
+        document_id, page_number, "skip", None,
+    )
+
+
+@router.post("/documents/{document_id}/review/{page_number}/retry", responses=TUTOR_ERRORS, tags=["documents"])
+async def retry_review_page(
+    document_id: UUID, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
+) -> ReviewPage:
+    document = await find_document(learner, document_id)
+    if document.kind != "pdf":
+        raise HTTPException(404, "This document has no scanned pages.")
+    source = await download_pdf(learner, document_id)
+    return await run_in_threadpool(
+        tutor.run, tutor.retry_review_page, learner.session.id,
+        document_id, page_number, source,
+    )
+
+
 @router.post("/documents/{document_id}/prepare", responses=TUTOR_ERRORS, tags=["documents"])
 async def prepare_document(document_id: UUID, learner: CurrentLearner) -> Document:
     rows = await select_owned(
@@ -233,10 +343,6 @@ async def get_reviews(
     return [Review.model_validate(row) for row in rows]
 
 
-def upcoming(feature: str) -> HTTPException:
-    return HTTPException(501, f"{feature} is scheduled for a later milestone")
-
-
 @router.post("/questions", responses=TUTOR_ERRORS, tags=["practice"])
 async def create_question(data: QuestionRequest, learner: CurrentLearner) -> Question:
     rows = await select_owned(
@@ -267,7 +373,13 @@ def require_ready(document: Document) -> None:
         raise tutor.error_response(409, "document_not_ready", "Prepare this document before starting a study session.")
 
 
-@router.post("/transcribe", responses={501: {"model": FeatureUnavailable}}, tags=["practice"])
+@router.post("/transcribe", responses=TUTOR_ERRORS, tags=["practice"])
 async def transcribe(data: TranscribeRequest, learner: CurrentLearner) -> Transcript:
-    await find_document(learner, data.document_id)
-    raise upcoming("Transcription")
+    require_ready(await find_document(learner, data.document_id))
+    try:
+        audio = data.audio_bytes()
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    return await run_in_threadpool(
+        tutor.run, tutor.transcribe_answer, learner.session.id, data.document_id, audio, data.language
+    )

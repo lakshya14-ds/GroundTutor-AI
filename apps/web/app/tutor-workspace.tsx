@@ -15,11 +15,17 @@ import { cn } from "@/lib/utils";
 import DeleteMaterial from "./delete-material";
 import ErrorNotice from "./error-notice";
 import MasteryDashboard from "./mastery-dashboard";
+import ReviewPanel from "./review-panel";
 import StudySession from "./study-session";
 import { authConfig, tutorApi, type AuthConfig, type SourceKind, type StudyDocument, type TutorApi } from "./tutor-api";
 
 const kinds = { text: "Pasted notes", pdf: "PDF", url: "Web page" } satisfies Record<SourceKind, string>;
-const states = { pending: "Awaiting preparation", processing: "Preparing", failed: "Needs attention", ready: "Ready" };
+type ImportKind = SourceKind | "photo";
+const importKinds = { ...kinds, photo: "Handwritten photo" } satisfies Record<ImportKind, string>;
+const states = {
+  pending: "Awaiting preparation", processing: "Preparing", needs_review: "Needs review",
+  failed: "Needs attention", ready: "Ready",
+};
 const pageSize = 25;
 
 export default function TutorWorkspace() {
@@ -62,7 +68,7 @@ function StudyAccess({ config }: { config: AuthConfig }) {
       <span className="brand-icon brand-icon-large" aria-hidden="true">G</span>
       <h1>Study from your own material</h1>
       <p className="max-w-md text-muted-foreground">
-        Add a PDF, paste your notes, or import a web page. Practice in English or Hindi and open the exact source behind your feedback.
+        Add a PDF, a handwritten photo, paste your notes, or import a web page. Practice in English or Hindi and open the exact source behind your feedback.
       </p>
       <Button size="lg" disabled={session === undefined || start.isPending} onClick={() => start.mutate()}>
         {session === undefined ? "Connecting…" : start.isPending ? "Starting…" : "Start studying"}
@@ -198,13 +204,17 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
               </div>
               <CardTitle role="heading" aria-level={2} className="document-title">{document.title}</CardTitle>
             </CardHeader>
-            {document.status !== "ready" && <CardContent className="flex flex-col items-start gap-3">
+            {document.status !== "ready" && document.status !== "needs_review" && <CardContent className="flex flex-col items-start gap-3">
               {importing ? <p role="status">Reading your material and finding study topics. This can take a minute.</p> :
                 <Button disabled={prepare.isPending} onClick={() => prepare.mutate(document.id)}>
                   {document.status === "pending" ? "Prepare material" : document.status === "failed" ? "Retry preparation" : "Check or resume preparation"}
                 </Button>}
               {document.id === prepare.variables && <ErrorNotice error={prepare.error} />}
             </CardContent>}
+            {document.status === "needs_review" &&
+              <ReviewPanel api={api} learnerId={learnerId} document={document}
+                onContinue={() => prepare.mutate(document.id)} continuing={prepare.isPending}
+                continueError={document.id === prepare.variables ? prepare.error : null} />}
             {document.status === "ready" &&
               <StudySession key={`${document.id}:${language}:${practiceTarget?.launch ?? 0}`} document={document}
                 language={language} learnerId={learnerId} api={api} preferredTopicId={practiceTarget?.topicId} />}
@@ -216,19 +226,21 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
 }
 
 function ImportForm({ api, onImported, preparing }: { api: TutorApi; onImported: (document: StudyDocument) => void; preparing: boolean }) {
-  const [kind, setKind] = useState<SourceKind>("text");
+  const [kind, setKind] = useState<ImportKind>("text");
   const upload = useMutation({
     mutationFn: async (form: FormData) => {
       const input = { title: String(form.get("title")).trim(), kind };
       if (kind === "text") return api.post<StudyDocument>("/documents", { ...input, text: String(form.get("notes")).trim() });
       if (kind === "url") return api.post<StudyDocument>("/documents", { ...input, url: String(form.get("url")).trim() });
-      const file = form.get("pdf");
-      if (!(file instanceof File) || !file.size) throw new Error("Choose a PDF to upload.");
-      if (file.size > 8 * 1024 * 1024) throw new Error("Choose a PDF smaller than 8 MiB.");
+      const field = kind === "photo" ? "photo" : "pdf";
+      const label = kind === "photo" ? "photo" : "PDF";
+      const file = form.get(field);
+      if (!(file instanceof File) || !file.size) throw new Error(`Choose a ${label} to upload.`);
+      if (file.size > 8 * 1024 * 1024) throw new Error(`Choose a ${label} smaller than 8 MiB.`);
       const url = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error("Could not read this PDF."));
+        reader.onerror = () => reject(new Error(`Could not read this ${label}.`));
         reader.readAsDataURL(file);
       });
       return api.post<StudyDocument>("/documents", { ...input, content_base64: url.slice(url.indexOf(",") + 1) });
@@ -245,8 +257,8 @@ function ImportForm({ api, onImported, preparing }: { api: TutorApi; onImported:
       <fieldset disabled={upload.isPending || preparing}>
         <FieldGroup className="gap-4">
           <Field><FieldLabel htmlFor="material-kind">Source type</FieldLabel>
-            <select id="material-kind" value={kind} onChange={(event) => setKind(event.target.value as SourceKind)}>
-              {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            <select id="material-kind" value={kind} onChange={(event) => setKind(event.target.value as ImportKind)}>
+              {Object.entries(importKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </Field>
           <Field><FieldLabel htmlFor="material-title">Title</FieldLabel>
@@ -260,6 +272,9 @@ function ImportForm({ api, onImported, preparing }: { api: TutorApi; onImported:
           </Field>}
           {kind === "pdf" && <Field><FieldLabel htmlFor="source-pdf">PDF file (up to 8 MiB)</FieldLabel>
             <Input id="source-pdf" name="pdf" type="file" accept=".pdf,application/pdf" required />
+          </Field>}
+          {kind === "photo" && <Field><FieldLabel htmlFor="source-photo">Handwritten photo, PNG, JPEG, or WebP (up to 8 MiB)</FieldLabel>
+            <Input id="source-photo" name="photo" type="file" accept="image/png,image/jpeg,image/webp" required />
           </Field>}
           <Button type="submit">{upload.isPending ? "Uploading…" : "Import material"}</Button>
           <ErrorNotice error={upload.error} />

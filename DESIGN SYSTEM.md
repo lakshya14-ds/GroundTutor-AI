@@ -18,8 +18,10 @@ The study desk uses a pale paper background, light cards, and forest-green actio
 
 ## Study interface
 
-- **Library** shows the source type, title, and preparation status. Mark the selected item and keep long titles readable. The import form shows only the fields relevant to the selected source type.
-- **Study panel** offers Practice and Ask the source after preparation. Use visible form labels and clear primary actions. Keep pending, failed, ready, and empty states distinguishable through text.
+- **Library** shows the source type, title, and preparation status. Mark the selected item and keep long titles readable. The import form shows only the fields relevant to the selected source type, including handwritten photos.
+- **Scan review** pairs each page image with its recognized text, uncertain spans marked like quoted passages, and an editable correction field. Confirm, skip, and retry are explicit buttons with loading, success, and error states. Preparation continues only after every page is decided.
+- **Voice answers** sit beside the answer field as a record control with elapsed time, transcribing, retry, and cancel states. Transcripts land in the existing textarea for editing; if typed text changed mid-recording, a visible choice keeps one version. Unsupported browsers and blocked microphones get plain fallback text instead of a broken control.
+- **Study panel** offers Practice and Ask the source after preparation. Use visible form labels and clear primary actions. Keep pending, failed, needs-review, ready, and empty states distinguishable through text.
 - **Feedback** pairs a score or “Ungraded” with readable feedback and original source evidence. For outside-source questions, use the existing refusal alert.
 - **Evidence** uses a page or paragraph label on each citation button. Opening evidence focuses the viewer heading. Closing restores focus to the previous element. Paragraphs highlight the exact quoted span. PDFs display the cited physical page alongside the quote.
 - **Language** switches generated prompts, feedback, and answers between English and Hindi. Set the language attribute on generated learner-facing text. Preserve the quote's original wording. The surrounding workspace labels currently use English.
@@ -30,4 +32,4 @@ The study desk uses a pale paper background, light cards, and forest-green actio
 
 - Use keyboard-operable buttons, visible focus, labeled form fields, and existing status or alert semantics for asynchronous changes.
 - Check layout on desktop and narrow mobile widths. Wrap long source text and titles, fit PDFs to their container, and keep action and citation controls reachable.
-- Check pending, retry, no-topic, ungraded, refusal, and loaded evidence states. Use the [browser checklist](TESTING.md#browser-and-release-checks) when changing the study flow.
+- Check pending, retry, no-topic, ungraded, refusal, review, and loaded evidence states. Use the [browser checklist](TESTING.md#browser-and-release-checks) when changing the study flow.

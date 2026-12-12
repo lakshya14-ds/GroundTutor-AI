@@ -35,22 +35,20 @@ def _page_text(page) -> str:
         return ""
 
 
-def extract_pdf(
+def read_pages(
     data: bytes | bytearray,
     *,
     max_bytes: int = MAX_PDF_BYTES,
     max_pages: int = MAX_PDF_PAGES,
-    max_text_chars: int = MAX_PDF_TEXT_CHARS,
-    max_chunk_chars: int = MAX_CHUNK_CHARS,
-) -> IngestionResult:
-    """Extract ordered page chunks from PDF bytes.
+) -> list[str]:
+    """Return canonical text per physical page, "" for blank/unreadable pages.
 
-    Mixed PDFs keep every usable page with its original number. A page whose
-    text cannot be extracted is treated as blank; numbering is preserved.
+    Raises the same typed errors as :func:`extract_pdf` for oversized,
+    empty, encrypted, malformed, or over-long inputs.
     """
     if not isinstance(data, (bytes, bytearray)):
         raise TypeError("PDF input must be bytes")
-    if max_bytes < 1 or max_pages < 1 or max_text_chars < 1 or max_chunk_chars < 1:
+    if max_bytes < 1 or max_pages < 1:
         raise ValueError("limits must be positive")
     raw = bytes(data)
     if len(raw) > max_bytes:
@@ -92,15 +90,35 @@ def extract_pdf(
             "This PDF has too many pages to process. "
             "Use a smaller file or paste the relevant text instead.",
         )
-    if page_count == 0:
+    return [_page_text(page) for page in pages]
+
+
+def extract_pdf(
+    data: bytes | bytearray,
+    *,
+    max_bytes: int = MAX_PDF_BYTES,
+    max_pages: int = MAX_PDF_PAGES,
+    max_text_chars: int = MAX_PDF_TEXT_CHARS,
+    max_chunk_chars: int = MAX_CHUNK_CHARS,
+) -> IngestionResult:
+    """Extract ordered page chunks from PDF bytes.
+
+    Mixed PDFs keep every usable page with its original number. A page whose
+    text cannot be extracted is treated as blank; numbering is preserved.
+    """
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("PDF input must be bytes")
+    if max_bytes < 1 or max_pages < 1 or max_text_chars < 1 or max_chunk_chars < 1:
+        raise ValueError("limits must be positive")
+    pages = read_pages(data, max_bytes=max_bytes, max_pages=max_pages)
+    if not pages:
         raise IngestionError(
             "pdf_textless",
             "No readable text was found in this PDF. Paste the text or use a text-based PDF.",
         )
     chunks: list[IngestionChunk] = []
     total_chars = 0
-    for page_number, page in enumerate(pages, 1):
-        canonical = _page_text(page)
+    for page_number, canonical in enumerate(pages, 1):
         if not canonical:
             continue
         if total_chars + len(canonical) > max_text_chars:
