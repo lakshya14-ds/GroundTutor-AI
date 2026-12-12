@@ -5,7 +5,7 @@
 - FastAPI resolves learner bearer tokens through Supabase Auth. Anonymous sign-in creates an authenticated learner identity with owner-scoped data access. Protected routes derive ownership from that identity.
 - Route-level reads use the caller JWT, explicit owner filters, and Supabase RLS. Private PDF, passage, review, and page-image reads enforce document ownership. PDF and image responses use private, no-store cache headers.
 - Privileged database credentials are server-side. Worker calls receive the verified learner ID and bind identity and document scope in SQL. Composite foreign keys reject cross-owner and cross-document associations. See [Database](DATABASE.md).
-- The private rubric table denies access to learner roles. Public question and attempt responses use explicit projections. Keep criterion weights, statuses, and internal reasoning out of learner feedback and API payloads.
+- The private rubric table denies access to learner roles. Public question and attempt responses use explicit projections. Keep criterion weights, statuses, and internal reasoning out of learner feedback and API payloads. Question difficulty is selected server-side from scoped mastery state (`QuestionRequest` rejects client-supplied difficulty), and recent-question deduplication stays isolated to the owning learner, document, and topic.
 - Browser query keys include learner identity. When the session ends, remove learner-scoped cached data.
 
 ## Untrusted inputs and model outputs

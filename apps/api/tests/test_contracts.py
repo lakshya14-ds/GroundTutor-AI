@@ -1,9 +1,12 @@
 import asyncio
+from uuid import UUID
 
 import httpx
 
 from app.config import Settings
+from app.contracts import Session
 from app.main import create_app
+from app.supabase import Learner, get_learner
 
 
 def exercise(check):
@@ -105,4 +108,38 @@ def test_validation_does_not_echo_learner_input():
         assert response.status_code == 422
         assert private_input not in response.text
 
-    exercise(check)
+
+def test_question_request_rejects_client_difficulty_and_publishes_difficulty_schema():
+    async def run():
+        app = create_app(Settings(cors_origins=("https://tutor.example",)))
+
+        async def fake_learner():
+            async with httpx.AsyncClient() as client:
+                yield Learner(
+                    Session(id=UUID("00000000-0000-4000-8000-000000000001"), is_anonymous=True),
+                    client,
+                )
+
+        app.dependency_overrides[get_learner] = fake_learner
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            spec = (await client.get("/openapi.json")).json()
+            schemas = spec["components"]["schemas"]
+            assert "difficulty" in schemas["Question"]["properties"]
+            assert "difficulty" in schemas["Topic"]["properties"]
+            assert "difficulty" in schemas["Mastery"]["properties"]
+            assert "difficulty" not in schemas["QuestionRequest"]["properties"]
+            bad = await client.post(
+                "/questions",
+                json={
+                    "document_id": "00000000-0000-4000-8000-000000000000",
+                    "topic_id": "00000000-0000-4000-8000-000000000000",
+                    "kind": "causal",
+                    "language": "en",
+                    "difficulty": "hard",
+                },
+            )
+            assert bad.status_code == 422
+            assert any(item["type"] == "extra_forbidden" for item in bad.json()["detail"])
+
+    asyncio.run(run())

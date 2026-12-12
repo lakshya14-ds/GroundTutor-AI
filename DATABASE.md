@@ -10,10 +10,10 @@ Supabase provides PostgreSQL 17, Auth, and Storage. The versioned [migrations](s
 | `public.chunks` | Canonical windows with a unique ordinal per document, one-based locators, and `extensions.vector(384)` embeddings. Application code emits exactly one locator family. The SQL constraint requires at least one locator. |
 | `public.topics` | Extracted topic titles scoped to a document and learner. |
 | `public.topic_evidence` | One row per topic and chunk. Composite foreign keys require the same document and owner on both sides. Exact topic quotes are validated during generation. The relation stores the mapping. |
-| `public.questions` | Public prompts tied to a topic and scoped to its document and owner. Stores question kind and `en` or `hi`. |
+| `public.questions` | Public prompts tied to a topic and scoped to its document and owner. Stores question kind, `en` or `hi`, and server-selected `difficulty` (`easy`, `medium`, `hard`). |
 | `private.question_rubrics` | One JSONB rubric per question. The `v1` rubric contains criterion IDs, concepts, weights, and quote evidence. |
-| `public.attempts` | A submitted answer, nullable score, and learner-safe feedback JSONB. The `v1` feedback contains a summary and evidence. A numeric zero is a graded result. |
-| `public.mastery` | One row per graded topic for graded and low-score counts, weakness flag, and update time. Two scores below 60 mark it weak. Null scores never contribute, and subsequent higher scores leave the accumulated low-score count intact. |
+| `public.attempts` | A submitted answer, nullable score, learner-safe feedback JSONB, and `counted_for_adaptation` flag (at most one scored attempt per question via partial unique index). The `v1` feedback contains a summary and evidence. A numeric zero is a graded result. |
+| `public.mastery` | One row per graded topic for graded and low-score counts, weakness flag, adaptive `difficulty` (`easy`, `medium`, `hard`), `high_streak`, `low_streak`, and update time. Two scores below 60 mark it weak. Two consecutive first-scored-per-question attempts `>= 80` raise difficulty and two `< 60` lower it, while `60..79` reset streaks and `null` scores skip both mastery and adaptation. |
 | `public.ocr_pages` | One review row per scanned physical page: draft text, uncertain spans, status, and learner-confirmed text. Composite ownership foreign key cascades with the document. |
 | `public.reviews` | One row per topic with a due timestamp. The current API exposes owned rows. |
 
@@ -24,7 +24,7 @@ Supabase provides PostgreSQL 17, Auth, and Storage. The versioned [migrations](s
 - Composite foreign keys tie derived rows to their owning document and learner. Document deletion cascades through chunks, topics, questions, rubrics, attempts, topic evidence, mastery, reviews, and OCR review pages.
 - Documents carry a `needs_review` status while scan pages await learner decisions. Confirmed pages join the chunk set with their exact one-based numbers; skipped pages leave no text. Review decisions are idempotent and rejected once the document is ready.
 - Trusted writers use parameterized, scoped SQL. Preparation serializes per document, and writes recheck relevant rows under locks. Status transitions use compare-and-swap. Chunk batches, topic/evidence batches, and question/rubric pairs each have a transactional write boundary.
-- The mastery trigger resolves the question's topic under the attempt's document and owner. It atomically increments counters in the attempt transaction. The migration backfills existing scored attempts under a write lock and installs the trigger before releasing it.
+- The attempt triggers acquire `topics` and `questions` row locks in strict document-to-topic-to-question order, mark only the first scored attempt per question as `counted_for_adaptation`, and atomically update mastery counts and adaptive difficulty (`difficulty`, `high_streak`, `low_streak`) in the attempt transaction. Backfills replay historical scored attempts deterministically under table locks before enabling the triggers.
 - Owner/document indexes support scoped reads. `chunks_content_fts` is a GIN index over `to_tsvector('simple', content)`. Vector search ranks exactly inside the scoped document set.
 
 ## Migration history
@@ -35,5 +35,6 @@ Supabase provides PostgreSQL 17, Auth, and Storage. The versioned [migrations](s
 | [20261211182013_retrieval.sql](supabase/migrations/20261211182013_retrieval.sql) | Adds the lexical index and owner-scoped topic evidence mapping. |
 | [20261212100000_attempt_mastery.sql](supabase/migrations/20261212100000_attempt_mastery.sql) | Backfills mastery and maintains it transactionally when scored attempts are inserted. |
 | [20261212110000_ocr_review.sql](supabase/migrations/20261212110000_ocr_review.sql) | Adds the `needs_review` document status and the owner-scoped, cascading OCR review table with learner read-only access. |
+| [20261212130000_adaptive_difficulty.sql](supabase/migrations/20261212130000_adaptive_difficulty.sql) | Adds `difficulty` to questions and mastery, streak counters and `counted_for_adaptation` partial unique index, chronological backfill, and atomic adaptation triggers. |
 
 The migrations were applied to the hosted test project in the recorded milestones. Add a new versioned migration for subsequent changes. Verify the target project and run the corresponding schema and isolation gates in [Testing](TESTING.md). See [agent.md](agent.md) for applied environments and pending migration reviews.

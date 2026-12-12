@@ -108,9 +108,10 @@ uv run --directory apps/api python -m scripts.check_grading
 uv run --directory apps/api python -m scripts.check_qa
 uv run --directory apps/api python -m scripts.check_scans
 uv run --directory apps/api python -m scripts.check_voice
+uv run --directory apps/api python -m scripts.check_adaptive
 ```
 
-`check_scans` verifies scan and photo fixtures offline, the review/confirm/retry flow with isolation and deletion on the test database, and live Spark multimodal transcription of a scan and a photo. `check_voice` verifies WAV validation, error mapping, and the DTO boundary offline, ownership and zero persistence on the test database, and live transcription of locally synthesized speech.
+`check_scans` verifies scan and photo fixtures offline, the review/confirm/retry flow with isolation and deletion on the test database, and live Spark multimodal transcription of a scan and a photo. `check_voice` verifies WAV validation, error mapping, and the DTO boundary offline, ownership and zero persistence on the test database, and live transcription of locally synthesized speech. `check_adaptive` verifies server-selected difficulty, transition boundaries, repeat-question suppression, concurrent attempt serialization, duplicate question avoidance, cross-user/cross-document isolation, and live generation across `easy`, `medium`, and `hard`.
 
 `check_questions` verifies the question service on disposable fixtures (cross-owner denial, clean abstention, atomic rubric store, rubric privacy over REST) and, with `META_API_KEY`, generates all four kinds live in English and Hindi. `check_grading` verifies scoring, null-score persistence, stale-evidence failure, cross-user denial, and attempt privacy, then grades five hand-labeled answers plus injection-only and Hindi answers live. `check_qa` verifies active-document scoping and refusal projection, then matches supported EN/HI answers and unrelated, similar, and instruction-only refusals live.
 
@@ -143,7 +144,7 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 - **Supabase** hosts PostgreSQL, anonymous auth, private study material, and the versioned RLS schema.
 - **Vercel** serves the [public frontend](https://project-3treb.vercel.app). It uses Next.js, project root `apps/web`, and the monorepo npm lockfile. Store `NEXT_PUBLIC_API_URL` as a production **Config** variable and redeploy when it changes.
 - **Render** serves the [API](https://groundtutor-ai-api.onrender.com) from Docker root `apps/api`, with health check `/health`. The image provisions the pinned 118 MB quantized multilingual E5 Small model and the intfloat tokenizer at build time. Backend credentials belong in the Render environment. Set `CORS_ORIGINS` to the Vercel production origin.
-- Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
+- Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, `20261212110000_ocr_review.sql`, and `20261212130000_adaptive_difficulty.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
 
 ## First-hour verification
 

@@ -20,6 +20,7 @@ Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Answer = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
 Language = Literal["en", "hi"]
 QuestionKind = Literal["causal", "counterfactual", "paraphrase", "error_diagnosis"]
+Difficulty = Literal["easy", "medium", "hard"]
 
 
 class Input(BaseModel):
@@ -108,6 +109,7 @@ class Topic(BaseModel):
     id: UUID
     document_id: UUID
     title: str
+    difficulty: Difficulty = "medium"
 
 
 class Mastery(BaseModel):
@@ -118,6 +120,7 @@ class Mastery(BaseModel):
     low_score_count: int
     graded_attempt_count: int
     is_weak: bool
+    difficulty: Difficulty = "medium"
     updated_at: datetime
 
 
@@ -140,6 +143,7 @@ class Question(BaseModel):
     topic_id: UUID
     kind: QuestionKind
     language: Language
+    difficulty: Difficulty = "medium"
     prompt: str
 
 

@@ -7,10 +7,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import ErrorNotice from "./error-notice";
-import type { Mastery, TutorApi } from "./tutor-api";
+import type { Difficulty, Mastery, TutorApi } from "./tutor-api";
 
 const MasteryChart = dynamic(() => import("./mastery-chart"), { ssr: false });
 const pageSize = 8;
+const difficulties = { easy: "Easy", medium: "Medium", hard: "Hard" } satisfies Record<Difficulty, string>;
 
 export default function MasteryDashboard({ api, learnerId, onPractice }: {
   api: TutorApi;
@@ -44,6 +45,7 @@ export default function MasteryDashboard({ api, learnerId, onPractice }: {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm text-muted-foreground" aria-hidden="true">{index + 1}</span>
                     <span className="font-medium wrap-anywhere">{row.topic_title}</span>
+                    <Badge variant="outline">{difficulties[row.difficulty]}</Badge>
                     {row.is_weak && <Badge variant="secondary">Needs practice</Badge>}
                   </div>
                   <p className="text-sm text-muted-foreground wrap-anywhere">{row.document_title} · {row.low_score_count} of {row.graded_attempt_count} below 60</p>

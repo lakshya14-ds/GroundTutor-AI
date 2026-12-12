@@ -150,13 +150,25 @@ async def get_document(document_id: UUID, learner: CurrentLearner) -> Document:
     return await find_document(learner, document_id)
 
 
+def _topic_difficulty(row: dict) -> str:
+    mastery = row.get("mastery")
+    if isinstance(mastery, list):
+        entry = mastery[0] if mastery else None
+    elif isinstance(mastery, dict):
+        entry = mastery
+    else:
+        entry = None
+    difficulty = entry.get("difficulty") if isinstance(entry, dict) else None
+    return difficulty if difficulty in ("easy", "medium", "hard") else "medium"
+
+
 @router.get("/documents/{document_id}/topics", tags=["documents"])
 async def get_topics(document_id: UUID, learner: CurrentLearner) -> list[Topic]:
     await find_document(learner, document_id)
     rows = await select_owned(
-        learner, "topics", "id,document_id,title", document_id=f"eq.{document_id}", order="title,id"
+        learner, "topics", "id,document_id,title,mastery(difficulty)", document_id=f"eq.{document_id}", order="title,id"
     )
-    return [Topic.model_validate(row) for row in rows]
+    return [Topic.model_validate({**row, "difficulty": _topic_difficulty(row)}) for row in rows]
 
 
 async def download_pdf(learner: CurrentLearner, document_id: UUID) -> bytes:
@@ -321,7 +333,7 @@ async def get_mastery(
         filters["document_id"] = f"eq.{document_id}"
     rows = await select_owned(
         learner, "mastery",
-        "topic_id,document_id,low_score_count,graded_attempt_count,is_weak,updated_at,topics!inner(title,documents!inner(title))",
+        "topic_id,document_id,low_score_count,graded_attempt_count,is_weak,difficulty,updated_at,topics!inner(title,documents!inner(title))",
         limit=str(limit), offset=str(offset), order="is_weak.desc,low_score_count.desc,updated_at.desc,topic_id",
         **filters,
     )

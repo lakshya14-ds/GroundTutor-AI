@@ -12,7 +12,7 @@ uv run --directory apps/api --locked python -m scripts.check_ingestion
 ```
 
 - Lint runs web ESLint and API Ruff. Tests run web TypeScript checking and the API Pytest suite. The build compiles the production web app.
-- The offline Pytest suite uses fixtures and test doubles. It covers HTTP contracts, ingestion, scan bounds and review validation, retrieval logic, question and topic validation, grading, Q&A, and voice validation. The standalone ingestion check exercises repeatable extraction and locators across all three source types.
+- The offline Pytest suite uses fixtures and test doubles. It covers HTTP contracts, ingestion, scan bounds and review validation, retrieval logic, question, difficulty, and duplicate-avoidance validation, topic validation, grading, Q&A, and voice validation. The standalone ingestion check exercises repeatable extraction and locators across all three source types.
 
 ## Model and hosted gates
 
@@ -30,6 +30,7 @@ Run a script with `uv run --directory apps/api --locked python -m scripts.<name>
 | `check_qa` | Test database, plus Spark and real E5 for live phase | Scope and refusal projection, followed by cited supported answers and unsupported or instruction-only refusals. |
 | `check_scans` | Fixtures only for phase A; test database, Spark key, and real E5 for the review flow; Spark for live transcription | Scan/photo planning, locators, uncertainty, and bounds offline; hosted review, confirm, retry, isolation, and deletion; live multimodal transcription of a scan and a photo. |
 | `check_voice` | Fixtures only for phase A; test database for the seam; model key plus local speech synthesis for live transcription | WAV validation, bounds, provider doubles, and DTO boundary offline; hosted ownership, readiness, and zero persistence; live transcription of synthesized speech. |
+| `check_adaptive` | Test Supabase and database, plus Spark for live phase | Server-selected difficulty (`easy`/`medium`/`hard`), score boundaries, first-scored-attempt-per-question rule, concurrent attempt serialization, duplicate avoidance/abstention, two-user/two-document isolation, deletion cleanup, and live generation across all three difficulty levels. |
 
 Run the Spark and database smoke commands in the [README](README.md#live-smoke-checks) for dependency connectivity. Report skipped phases and live model variability explicitly. A fixture pass or healthy API does not establish that the deployed learner journey works.
 
@@ -40,7 +41,7 @@ Run the Spark and database smoke commands in the [README](README.md#live-smoke-c
 3. Generate and answer conceptual questions. Exercise English and Hindi, mixed-quality answers, and an ungradable submission. Confirm that each citation opens the correct page or highlights the exact passage and preserves original wording.
 4. Ask a supported and an unsupported question in the same document. Verify that unsupported and instruction-only prompts yield a refusal without citations. Switch documents and confirm the study state follows the selection.
 5. Check form labels, keyboard operation, citation focus, loading and error states, and usable layout at desktop and narrow mobile widths. Operate the review editor by keyboard alone and confirm the image, marked spans, and confirm/skip/retry controls at both widths. Record a spoken answer with a stubbed transcript, edit it, submit it, and confirm denial, cancel, and unsupported-browser fallbacks the same way.
-6. Verify weakness after two scores below 60, null-score exclusion, dashboard ordering, and targeted practice. Cancel deletion once, then confirm it for a disposable source. Verify removal of the source, stored PDF, mastery, and other derived rows. Use a separate learner for isolation.
+6. Verify weakness after two scores below 60, null-score exclusion, adaptive difficulty transitions (`Medium` → `Hard` after two scores ≥ 80, `Medium` → `Easy` after two < 60, reload persistence, and source-switch isolation), dashboard ordering, and targeted practice. Cancel deletion once, then confirm it for a disposable source. Verify removal of the source, stored PDF, mastery, and other derived rows. Use a separate learner for isolation.
 7. For public release, repeat the flow in incognito through the deployed URL. Check hosting configuration and record the exact environment.
 
 Record commands, environment, outcomes, failures, skips, and outstanding checks in [agent.md](agent.md) each iteration. The recorded December 12 workspace milestone used local Chromium at 1440 × 1000 and 390 × 844 with hosted test Supabase, real E5, and live Spark. Public deployment and local Docker reset remain unverified in that handoff.

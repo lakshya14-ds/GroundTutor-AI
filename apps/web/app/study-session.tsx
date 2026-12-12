@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -13,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import ErrorNotice from "./error-notice";
 import VoiceRecorder from "./voice-recorder";
 import type {
-  AskResult, Attempt, Evidence, Language, Mastery, Question, QuestionKind, SourceChunk, StudyDocument, Topic, TutorApi,
+  AskResult, Attempt, Difficulty, Evidence, Language, Mastery, Question, QuestionKind, SourceChunk, StudyDocument, Topic, TutorApi,
 } from "./tutor-api";
 
 const PdfSource = dynamic(() => import("./pdf-source"), {
@@ -23,6 +24,9 @@ const kinds = {
   causal: "Cause and effect", counterfactual: "What if?", paraphrase: "Explain in your own words",
   error_diagnosis: "Spot the error",
 } satisfies Record<QuestionKind, string>;
+const difficulties = {
+  easy: "Easy", medium: "Medium", hard: "Hard",
+} satisfies Record<Difficulty, string>;
 
 type Props = { document: StudyDocument; language: Language; learnerId: string; api: TutorApi };
 
@@ -73,11 +77,18 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
   const attempt = useMutation({
     mutationFn: (data: { question_id: string; answer: string }) => api.post<Attempt>("/attempts", data),
     onSuccess: (result) => {
-      if (result.score !== null) void queries.invalidateQueries({ queryKey: ["learner", learnerId, "mastery"] });
+      if (result.score !== null) {
+        void queries.invalidateQueries({ queryKey: ["learner", learnerId, "mastery"] });
+        void queries.invalidateQueries({ queryKey: ["learner", learnerId, "topics", document.id] });
+      }
     },
   });
   const activeQuestion = question.data;
   const feedback = attempt.data;
+  const topicDifficulty: Difficulty =
+    mastery.data?.find((row) => row.topic_id === selectedTopic?.id)?.difficulty ??
+    selectedTopic?.difficulty ??
+    "medium";
   return (
     <div className="flex flex-col gap-5">
       <form onSubmit={(event) => { event.preventDefault(); question.mutate(); }}>
@@ -100,6 +111,15 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
           </FieldGroup>
         </fieldset>
       </form>
+      {selectedTopic && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
+          <span>Topic difficulty:</span>
+          <Badge variant="secondary">{difficulties[topicDifficulty]}</Badge>
+          {activeQuestion && feedback && feedback.score !== null && topicDifficulty !== activeQuestion.difficulty && (
+            <span>Updated after your graded answer</span>
+          )}
+        </div>
+      )}
       <ErrorNotice error={topics.error ?? question.error} />
       {topics.isError && <Button variant="outline" className="self-start" onClick={() => topics.refetch()}>Reload topics</Button>}
       {question.isPending && <p role="status">Writing and checking a question against your source…</p>}
@@ -107,6 +127,10 @@ function Practice({ api, document, language, learnerId, openCitation, preferredT
         event.preventDefault();
         if (answer.trim()) attempt.mutate({ question_id: activeQuestion.id, answer: answer.trim() });
       }}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline">Difficulty: {difficulties[activeQuestion.difficulty]}</Badge>
+          <span className="text-xs text-muted-foreground">{kinds[activeQuestion.kind]}</span>
+        </div>
         <p className="question-prompt" lang={activeQuestion.language}>{activeQuestion.prompt}</p>
         <Field><FieldLabel htmlFor="practice-answer">Your answer</FieldLabel>
           <Textarea id="practice-answer" value={answer} lang={activeQuestion.language}

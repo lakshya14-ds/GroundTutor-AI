@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const apiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
 export type Language = "en" | "hi";
+export type Difficulty = "easy" | "medium" | "hard";
 export type SourceKind = "pdf" | "text" | "url";
 export type StudyDocument = {
   id: string;
@@ -19,7 +20,7 @@ export type ReviewPage = {
   confirmed_text: string | null;
 };
 export type ReviewState = { document_id: string; pages: ReviewPage[] };
-export type Topic = { id: string; title: string };
+export type Topic = { id: string; title: string; difficulty: Difficulty };
 export type Mastery = {
   topic_id: string;
   document_id: string;
@@ -28,9 +29,16 @@ export type Mastery = {
   low_score_count: number;
   graded_attempt_count: number;
   is_weak: boolean;
+  difficulty: Difficulty;
 };
 export type QuestionKind = "causal" | "counterfactual" | "paraphrase" | "error_diagnosis";
-export type Question = { id: string; prompt: string; language: Language };
+export type Question = {
+  id: string;
+  prompt: string;
+  language: Language;
+  difficulty: Difficulty;
+  kind: QuestionKind;
+};
 export type Evidence = {
   chunk_id: string;
   quote: string;

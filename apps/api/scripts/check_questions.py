@@ -224,8 +224,9 @@ def phase_a(db, project: httpx.Client) -> None:
             ),
         )
         assert set(stored.model_dump()) == {
-            "id", "document_id", "topic_id", "kind", "language", "prompt",
+            "id", "document_id", "topic_id", "kind", "language", "difficulty", "prompt",
         }
+        assert stored.difficulty == "medium"
         rubric = db.execute(
             "select rubric from private.question_rubrics where question_id = %s",
             (stored.id,),

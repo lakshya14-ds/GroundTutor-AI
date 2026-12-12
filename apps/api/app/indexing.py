@@ -20,7 +20,15 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg import Connection
 
-from app.contracts import AskResult, Attempt, Evidence, Question, ReviewPage, ReviewSpan
+from app.contracts import (
+    AskResult,
+    Attempt,
+    Difficulty,
+    Evidence,
+    Question,
+    ReviewPage,
+    ReviewSpan,
+)
 from app.grading import (
     GradedAnswer,
     GradingError,
@@ -31,12 +39,15 @@ from app.ocr import OcrError, OcrStatus, validate_confirmation
 from app.qa import MAX_CONTEXT_CHARS as QA_MAX_CONTEXT_CHARS
 from app.qa import answer_question
 from app.questions import (
+    DEFAULT_DIFFICULTY,
     MAX_CONTEXT_CHARS,
     MAX_CONTEXT_CHUNKS,
+    MAX_RECENT_PROMPTS,
     GeneratedQuestion,
     QuestionContext,
     QuestionError,
     generate_question,
+    is_duplicate_prompt,
 )
 from app.retrieval.chunking import RetrievalWindow, stable_chunk_id
 from app.retrieval.embeddings import PassageEncoder
@@ -50,6 +61,89 @@ LEXICAL_EXPANSION_HITS = 4
 
 _ABORTED_MESSAGE = "The source changed during processing. Retry the import."
 _MISSING_MESSAGE = "The source document is no longer available."
+_LEVEL_UP: dict[Difficulty, Difficulty] = {"easy": "medium", "medium": "hard", "hard": "hard"}
+_LEVEL_DOWN: dict[Difficulty, Difficulty] = {"hard": "medium", "medium": "easy", "easy": "easy"}
+
+
+@dataclass(frozen=True)
+class AdaptationState:
+    """Topic adaptive difficulty state (pure mirror of database trigger state)."""
+
+    difficulty: Difficulty = DEFAULT_DIFFICULTY
+    high_streak: int = 0
+    low_streak: int = 0
+
+
+def apply_adaptation_step(
+    state: AdaptationState,
+    score: float | None,
+    *,
+    already_counted: bool = False,
+) -> AdaptationState:
+    """Advance adaptive difficulty state for one attempt (pure).
+
+    Null scores and repeat scored attempts on a question leave difficulty and
+    streaks unchanged. Two consecutive distinct scored attempts >= 80 raise the
+    level; two consecutive < 60 lower it; 60..79 resets both streaks and holds.
+    """
+    if score is None or already_counted:
+        return state
+    if score >= 80:
+        high = state.high_streak + 1
+        if high >= 2:
+            return AdaptationState(difficulty=_LEVEL_UP[state.difficulty], high_streak=0, low_streak=0)
+        return AdaptationState(difficulty=state.difficulty, high_streak=high, low_streak=0)
+    if score < 60:
+        low = state.low_streak + 1
+        if low >= 2:
+            return AdaptationState(difficulty=_LEVEL_DOWN[state.difficulty], high_streak=0, low_streak=0)
+        return AdaptationState(difficulty=state.difficulty, high_streak=0, low_streak=low)
+    return AdaptationState(difficulty=state.difficulty, high_streak=0, low_streak=0)
+
+
+def load_topic_difficulty(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    topic_id: UUID,
+) -> Difficulty:
+    """Read the persisted adaptive difficulty for an owned topic (defaults to medium)."""
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    if not isinstance(topic_id, UUID):
+        raise TypeError("topic_id must be a UUID from the trusted context")
+    row = conn.execute(
+        """select difficulty from public.mastery
+            where topic_id = %s and document_id = %s and owner_id = %s""",
+        (topic_id, document_id, owner_id),
+    ).fetchone()
+    if row is not None and row[0] in ("easy", "medium", "hard"):
+        return row[0]
+    return DEFAULT_DIFFICULTY
+
+
+def load_recent_prompts(
+    conn: Connection,
+    *,
+    document_id: UUID,
+    owner_id: UUID,
+    topic_id: UUID,
+    limit: int = MAX_RECENT_PROMPTS,
+) -> list[str]:
+    """Load recent saved question prompts for one owned document and topic."""
+    if not isinstance(document_id, UUID) or not isinstance(owner_id, UUID):
+        raise TypeError("document_id and owner_id must be UUIDs from the trusted context")
+    if not isinstance(topic_id, UUID):
+        raise TypeError("topic_id must be a UUID from the trusted context")
+    rows = conn.execute(
+        """select prompt from public.questions
+            where owner_id = %s and document_id = %s and topic_id = %s
+            order by created_at desc, id desc
+            limit %s""",
+        (owner_id, document_id, topic_id, limit),
+    ).fetchall()
+    return [row[0] for row in rows]
 
 
 def stable_topic_id(document_id: UUID, title: str) -> UUID:
@@ -333,6 +427,8 @@ def store_question(
     cited = [item.chunk_id for criterion in question.criteria for item in criterion.evidence]
     if not cited:
         raise ValueError("at least one cited chunk is required")
+    if question.difficulty not in ("easy", "medium", "hard"):
+        raise ValueError("unknown difficulty")
     question_id = uuid4()
     with conn.transaction():
         _lock_document(conn, document_id=document_id, owner_id=owner_id)
@@ -343,6 +439,19 @@ def store_question(
         ).fetchone()
         if topic is None:
             raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        existing = conn.execute(
+            """select prompt from public.questions
+                where owner_id = %s and document_id = %s and topic_id = %s
+                order by created_at desc, id desc
+                limit %s""",
+            (owner_id, document_id, topic_id, MAX_RECENT_PROMPTS),
+        ).fetchall()
+        if is_duplicate_prompt(question.prompt, [row[0] for row in existing]):
+            raise QuestionError(
+                "question_abstained",
+                "A new distinct question could not be written for this topic from the material.",
+                ("duplicate prompt rejected before persistence",),
+            )
         rows = conn.execute(
             "select id from public.chunks"
             " where id = any(%s) and document_id = %s and owner_id = %s",
@@ -352,11 +461,11 @@ def store_question(
             raise RetrievalError("indexing_aborted", _ABORTED_MESSAGE)
         conn.execute(
             """insert into public.questions
-                 (id, document_id, owner_id, topic_id, kind, language, prompt)
-               values (%s, %s, %s, %s, %s, %s, %s)""",
+                 (id, document_id, owner_id, topic_id, kind, language, difficulty, prompt)
+               values (%s, %s, %s, %s, %s, %s, %s, %s)""",
             (
                 question_id, document_id, owner_id, topic_id,
-                question.kind, question.language, question.prompt,
+                question.kind, question.language, question.difficulty, question.prompt,
             ),
         )
         conn.execute(
@@ -375,6 +484,7 @@ def project_question(
     kind: str,
     language: str,
     prompt: str,
+    difficulty: str = DEFAULT_DIFFICULTY,
 ) -> Question:
     """Project stored values onto the public Question DTO (rubric excluded)."""
     return Question(
@@ -383,6 +493,7 @@ def project_question(
         topic_id=topic_id,
         kind=kind,  # type: ignore[arg-type]
         language=language,  # type: ignore[arg-type]
+        difficulty=difficulty,  # type: ignore[arg-type]
         prompt=prompt,
     )
 
@@ -399,9 +510,10 @@ def create_question(
 ) -> Question:
     """Generate, verify, and persist one question through the trusted seam.
 
-    Loads scoped topic evidence, generates with at most one retry, abstains on
-    insufficient material, and returns the public DTO. Nothing is persisted
-    until a candidate is fully validated and verified.
+    Selects difficulty from persisted topic mastery on the server, loads
+    scoped topic evidence and recent saved prompts, generates with bounded
+    retry, abstains on insufficient or exhausted material, and returns the
+    public DTO. Nothing is persisted until validated, distinct, and verified.
     """
     _, contexts = load_topic_context(
         conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id
@@ -410,7 +522,20 @@ def create_question(
         raise QuestionError(
             "question_abstained", "There is not enough material for a question."
         )
-    generated = generate_question(contexts, kind=kind, language=language, client=client)
+    difficulty = load_topic_difficulty(
+        conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id
+    )
+    recent_prompts = load_recent_prompts(
+        conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id
+    )
+    generated = generate_question(
+        contexts,
+        kind=kind,
+        language=language,
+        difficulty=difficulty,
+        recent_prompts=recent_prompts,
+        client=client,
+    )
     question_id = store_question(
         conn, document_id=document_id, owner_id=owner_id, topic_id=topic_id,
         question=generated,
@@ -421,6 +546,7 @@ def create_question(
         topic_id=topic_id,
         kind=generated.kind,
         language=generated.language,
+        difficulty=generated.difficulty,
         prompt=generated.prompt,
     )
 
@@ -599,18 +725,28 @@ def store_attempt(
     quotes = [item.quote for grade in graded.grades for item in grade.evidence]
     attempt_id = uuid4()
     with conn.transaction():
-        question = conn.execute(
-            "select id, document_id from public.questions"
-            " where id = %s and owner_id = %s for update",
+        # Lock in strict documents -> topics -> questions order to match triggers.
+        _lock_document(conn, document_id=document_id, owner_id=owner_id)
+        question_meta = conn.execute(
+            "select topic_id, document_id from public.questions"
+            " where id = %s and owner_id = %s",
             (question_id, owner_id),
         ).fetchone()
-        if question is None or question[1] != document_id:
+        if question_meta is None or question_meta[1] != document_id:
             raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
-        document = conn.execute(
-            "select id from public.documents where id = %s and owner_id = %s for update",
-            (document_id, owner_id),
+        topic = conn.execute(
+            "select id from public.topics"
+            " where id = %s and document_id = %s and owner_id = %s for update",
+            (question_meta[0], document_id, owner_id),
         ).fetchone()
-        if document is None:
+        if topic is None:
+            raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
+        question = conn.execute(
+            "select id, document_id from public.questions"
+            " where id = %s and document_id = %s and owner_id = %s for update",
+            (question_id, document_id, owner_id),
+        ).fetchone()
+        if question is None:
             raise RetrievalError("indexing_aborted", _MISSING_MESSAGE)
         rows = conn.execute(
             "select id, content from public.chunks"
