@@ -9,7 +9,7 @@
 ## Original Assets and Sample Material
 
 - **App Icon & Hero Artwork** ([apps/web/app/icon.svg](apps/web/app/icon.svg), [books-brand.tsx](apps/web/components/ui/books-brand.tsx)): Original SVG assets authored for GroundTutor AI (stacked study books emblem and open-notebook illustration). No external stock assets or character illustrations.
-- **Frozen Evaluation & Sample PDF Fixture** ([apps/api/eval/v1/pages.py](apps/api/eval/v1/pages.py), [cases.json](apps/api/eval/v1/cases.json), [manifest.json](apps/api/eval/v1/manifest.json)): Synthetic 12-page kelp-farming field notes authored specifically for GroundTutor AI (`build_eval_pdf`, `sha256: d3ff2ac57e59009b24a784bceae24be30a718c4925903ea03ea999df8ba34cb3`). All facts are fictional with zero external copyright or dataset license obligations.
+- **Frozen Evaluation & Sample PDF Fixture** ([downloadable PDF](samples/groundtutor-sample-kelp.pdf), [generator](apps/api/eval/v1/pages.py), [cases.json](apps/api/eval/v1/cases.json), [manifest.json](apps/api/eval/v1/manifest.json)): Synthetic 12-page kelp-farming field notes authored specifically for GroundTutor AI (`build_eval_pdf`, `sha256: d3ff2ac57e59009b24a784bceae24be30a718c4925903ea03ea999df8ba34cb3`). All facts are fictional with zero external copyright or dataset license obligations.
 - **Ingestion Fixture Data** ([apps/api/scripts/check_ingestion.py](apps/api/scripts/check_ingestion.py)): Synthetic PDF/notes/HTML strings authored for offline pipeline verification.
 
 ---

@@ -1,64 +1,65 @@
 # GroundTutor AI
 
-**A source-locked AI study workspace that turns learner-provided PDFs, handwritten scans, pasted notes, and public web articles into verified conceptual practice, bilingual feedback, exact source citations, and adaptive spaced review.**
+### Turn your own study material into practice you can verify.
 
-- **Live Web App (Vercel):** [project-3treb.vercel.app](https://project-3treb.vercel.app)
-- **Live API (Render):** [health](https://groundtutor-ai-api.onrender.com/health) · [interactive docs](https://groundtutor-ai-api.onrender.com/docs) · [OpenAPI spec](https://groundtutor-ai-api.onrender.com/openapi.json) *(Free-tier API instances sleep after 15+ minutes idle and take ~20–30 s to wake)*
+GroundTutor is a personal AI tutor for students preparing from their own PDFs, notes, and web articles. It asks questions that test understanding, grades free-text answers against the material, shows the exact source behind its feedback, and brings weak topics back for review. It supports English and Hindi and declines questions the source cannot answer.
 
----
+Built for [Edvinci AI Hackathon 2026 · PS-01: AI for learning](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/1).
+
+**[Open the live app](https://project-3treb.vercel.app)** · **[Download the sample PDF](samples/groundtutor-sample-kelp.pdf)** · **[Run locally](#6-local-setup--development-windows-powershell)** · **[See measured evaluation](#8-testing-ci--grounding-evaluation-evalv1)**
+
+The API runs on Render's free tier and may take roughly 20–30 seconds to wake after a period of inactivity. [API health](https://groundtutor-ai-api.onrender.com/health) · [API docs](https://groundtutor-ai-api.onrender.com/docs).
+
+## 1. The problem and who it serves
+
+The [PS-01 brief](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/1) asks for a tutor built **only from a learner's material**. Rereading can feel productive without revealing gaps in understanding, while a general chatbot may use outside facts that the course material never taught. Writing useful practice questions and checking free-text answers by hand also takes time.
+
+GroundTutor is for a student revising class notes, a university learner working through lecture PDFs, or anyone studying a source in a language different from the one they prefer for questions and feedback. The learner stays in control of the source: scanned text is reviewed before use, every cited claim can be opened in the original material, and the material can be deleted.
+
+## 2. Try the learner journey
+
+1. **Add material.** Open the live app and choose a PDF, pasted notes, a public article URL, or a photo of handwritten notes. For a scan or photo, review the extracted text before it becomes study material. Use the [12-page sample PDF](samples/groundtutor-sample-kelp.pdf) for a quick first run.
+2. **Choose a topic and practise.** Generate a causal, counterfactual, paraphrase, or error-diagnosis question. Answer in your own words, or record an answer and edit its transcript before submitting.
+3. **Check the feedback.** See a score, what the answer covered or missed, and a quote you can open at the exact PDF page or passage. Switch between English and Hindi without changing the source quote.
+4. **Test the boundary.** Use **Ask the source** for something the material covers, then ask about something it does not. The tutor should decline the unsupported question rather than invent an answer.
+5. **Return to weak topics.** Two scores below 60 flag a topic for practice and schedule a later review. The app adjusts question difficulty as you improve. Delete the source when finished to remove its study history.
+
+### How GroundTutor meets PS-01
+
+| PS-01 feature | What a judge can see in the app |
+| --- | --- |
+| Import material and show topics | PDF, notes, or a public web page becomes a source with visible topics; scanned pages and handwritten photos can be reviewed first. |
+| Ask questions that test understanding | Four question types cover causes, consequences, explanations in the learner's words, and error diagnosis. |
+| Grade free-text answers with evidence | A score and feedback point to an exact quote and PDF page or passage. An ungradable answer does not affect mastery. |
+| Track and practise weak topics | Mastery flags a topic after two low scores and offers targeted practice. |
+| Refuse out-of-source requests | **Ask the source** declines unsupported questions without presenting invented citations. |
+| Let learners choose a language | Questions, feedback, and answers support English and Hindi; evidence remains in its original wording. |
+| Bonus features | Difficulty adapts to results; voice answers become editable transcripts; scans and handwritten photos are reviewed before use; weak topics return on a 1/3/7-day schedule. |
+
+### How the AI stays tied to the material
+
+```text
+Learner's source → reviewed text → source-scoped retrieval → question or answer
+                                  ↓                         ↓
+                            exact quote + page       separate support check
+                                  └──────────────┬──────────┘
+                                                 ↓
+                                  show cited result or decline
+```
+
+GroundTutor retrieves only from the active learner's document. Meta Muse Spark generates topics, questions, grading feedback, and answers; the app checks source IDs and verbatim quotes, then runs a separate check that the quoted evidence actually supports the claim. A bad candidate gets one bounded retry before the tutor abstains. Private grading criteria stay on the server, while Python computes the score. Multilingual E5 embeddings run locally for retrieval; Meta Voice converts optional spoken answers into editable text. [Architecture](ARCHITECTURE.md) and [technical workflows](#4-step-by-step-technical-workflows) describe the implementation.
+
+The frozen [evaluation suite](#8-testing-ci--grounding-evaluation-evalv1) measured **28/28 rubric labels**, **63/63 valid citations**, and **8/8 manually reviewed claims supported** on its synthetic fixture. One of eight language/page cases safely abstained, so these results describe that test set, not a guarantee for every document.
 
 ## Contents
 
-1. [Problem Statement](#1-problem-statement)
-2. [Solution Overview & Capabilities](#2-solution-overview--capabilities)
-3. [System Architecture](#3-system-architecture)
-4. [Step-by-Step Technical Workflows](#4-step-by-step-technical-workflows)
-5. [Models, Inference & External Services](#5-models-inference--external-services)
-6. [Local Setup & Development (Windows PowerShell)](#6-local-setup--development-windows-powershell)
-7. [Reproducible Sample Material](#7-reproducible-sample-material)
-8. [Testing, CI & Grounding Evaluation (`eval/v1`)](#8-testing-ci--grounding-evaluation-evalv1)
-9. [Deployment & Hosting Architecture](#9-deployment--hosting-architecture)
-10. [Known Limitations & Open Items](#10-known-limitations--open-items)
-11. [Development Attribution](#11-development-attribution)
-12. [Licenses & Third-Party Notices](#12-licenses--third-party-notices)
-13. [Project Documentation Map](#13-project-documentation-map)
-
----
-
-## 1. Problem Statement
-
-Learners studying from personal course packets, textbooks, handwritten class notes, and online articles often rely on general-purpose AI chat tools that fail key educational and engineering guarantees:
-
-- **Hallucinated outside facts:** General assistants blend unverified pretraining knowledge into answers and feedback instead of restricting tutoring strictly to the learner's own study material.
-- **Unverifiable or broken citations:** Even RAG prototypes frequently invent chunk identifiers, misquote passages, collapse blank pages when numbering PDFs, or fail to highlight where feedback actually came from.
-- **Unusable scanned & handwritten material:** Image-only PDFs and phone photos of notes either fail silent text extraction or ingest garbled OCR directly into study material without learner review.
-- **Passive reading instead of conceptual mastery:** Summary chatbots rarely test causal, counterfactual, paraphrase, or error-diagnosis understanding, grade free-text responses consistently against clear criteria, adapt question difficulty to mastery, or schedule systematic reviews for weak topics.
-- **Cross-language drift:** Learners studying English sources while preferring Hindi explanations (or vice versa) need questions and feedback in their chosen language without translating or corrupting original source quotes.
-- **Untrusted input & multi-tenant risks:** Imported documents, URLs, and learner responses can contain prompt injections, malicious payloads, SSRF targets, or stale sessions—while shared storage demands strict per-learner isolation and true permanent deletion.
-
----
-
-## 2. Solution Overview & Capabilities
-
-GroundTutor AI solves this with a **strictly source-locked full-stack tutoring architecture** built on Next.js, FastAPI, Supabase PostgreSQL (`pgvector` + Row-Level Security), local CPU multilingual E5 ONNX embeddings, Meta Muse Spark, and Meta Voice Transcribe:
-
-1. **Multi-format bounded ingestion & OCR review:** Accepts text PDFs, image-only/mixed PDFs, handwritten photos (`PNG`/`JPEG`/`WebP`), pasted notes, and public web articles (behind an SSRF-hardened fetcher). Scanned/handwritten pages pause in human-in-the-loop review (`needs_review`) beside their rendered image before indexing.
-2. **Scoped hybrid retrieval:** Splits units within physical page or paragraph boundaries using the pinned E5 tokenizer (`500` tokens, `50` overlap), computes 384-d L2-normalized vectors locally via ONNX Runtime, and fuses owner/document-filtered lexical (`GIN` full-text) and exact cosine search with Reciprocal Rank Fusion (`k=60`).
-3. **Two-stage evidence verification:** Topic evidence, generated questions + rubrics, graded feedback, and **Ask the source** answers all require valid active-document `chunk_id`s and exact contiguous canonical quotes, followed by a separate Spark semantic entailment/answerability pass before any output is persisted or returned. Unsupported queries refuse cleanly (`outside_source`) instead of fabricating answers.
-4. **Private rubric grading & bilingual tutoring:** Rubrics remain server-only in `private.question_rubrics` (weights summing to 100); Python computes deterministic scores (`met=1.0`, `partial=0.5`, `missing=0.0`, `contradicted=0.0`, or `null` when ungradable). Questions, feedback, and Q&A switch cleanly between English and Hindi while keeping cited evidence in original wording.
-5. **Spoken answers without retention:** Learners can record spoken answers in-browser, convert locally to mono 16-bit PCM WAV, transcribe via Meta Voice into an editable draft, and explicitly submit—with zero server-side or browser audio persistence.
-6. **Mastery, adaptive difficulty & spaced repetition:** Transactional Postgres triggers track topic mastery, adjust difficulty (`easy` / `medium` / `hard`) across streaks of distinct scored questions, flag weak topics after two scores `< 60`, and schedule persistent `1 -> 3 -> 7 -> 7`-day due reviews protected by anti-replay `cycle_id` locks.
-7. **Per-learner isolation & hard deletion:** Every API read/write, PostgREST query, and Storage object is scoped to an anonymous Supabase learner identity via JWT + Postgres RLS; deletion removes the private PDF object before cascading all chunks, topics, questions, rubrics, attempts, mastery, review rows, and OCR pages.
-
-| Capability | Status | Verification Summary |
-| --- | --- | --- |
-| Auth, Postgres RLS, two-learner isolation & deletion cascade | Implemented & Verified | Offline security tests (`test_security_isolation.py`), hosted `check_isolation`, live public RLS/deletion checks |
-| Bounded PDF, notes, SSRF-safe URL & OCR scan/photo intake | Implemented & Verified | Offline ingestion & file-bomb suites (`test_security_files.py`, `test_security_ssrf.py`), `check_scans`, live smoke |
-| E5 ONNX hybrid retrieval, EN/HI questions, grading & grounded Q&A | Implemented & Verified | `eval/v1` benchmark, hosted DB/live-model script gates, public incognito flow |
-| Spoken answer capture (`MediaRecorder` -> `POST /transcribe`) | Implemented *(Hardware Unverified)* | Verified offline WAV validation, `check_voice` with synthesized speech, and E2E UI double; no physical mic run |
-| Adaptive difficulty, mastery dashboard & `1/3/7`-day spaced reviews | Implemented & Verified | Clock-injected tests (`test_reviews.py`), hosted `check_adaptive` / `check_reviews`, Playwright E2E |
-| Sliding-window rate limits, pool isolation, HTTP headers & CI | Implemented & Verified | `test_security_limits.py`, `NoopCookieJar` isolation, `.github/workflows/ci.yml`, Vercel header probe |
-| Local Docker CLI (`supabase start` / `db reset`) | Unverified Locally | Migrations verified on hosted Supabase; production API Dockerfile builds cleanly on Render |
+- [Problem and audience](#1-the-problem-and-who-it-serves) and [learner walkthrough](#2-try-the-learner-journey)
+- [System architecture](#3-system-architecture) and [technical workflows](#4-step-by-step-technical-workflows)
+- [Models and external services](#5-models-inference--external-services)
+- [Local setup](#6-local-setup--development-windows-powershell) and [sample material](#7-reproducible-sample-material)
+- [Testing and measured evaluation](#8-testing-ci--grounding-evaluation-evalv1)
+- [Deployment](#9-deployment--hosting-architecture) and [known limitations](#10-known-limitations--open-items)
+- [Development attribution](#11-development-attribution), [licenses](#12-licenses--third-party-notices), and [project guides](#13-project-documentation-map)
 
 ---
 
@@ -171,7 +172,7 @@ Module ownership and wire contracts are detailed in [ARCHITECTURE.md](ARCHITECTU
 | Meta Muse Spark (`muse-spark-1.3`, overridable via `META_SPARK_MODEL`) | Topic extraction, question gen/verification, grading/verification, Q&A, multimodal OCR | Remote HTTPS (`api.meta.ai/v1/chat/completions`) | `META_API_KEY`; consumes Meta API quota (~5–45 s live latency per call) | `app.smoke spark`, `check_topics`, `check_questions`, `check_grading`, `check_qa`, `check_scans`, `check_adaptive`, `check_eval --phase 2` |
 | Meta Voice Transcribe (`muse-voice-transcribe-1.0`) | Single-turn WAV transcription (`16`/`24 kHz`, mono) | Remote HTTPS (`api.meta.ai/v1/asr/transcribe`) | `META_API_KEY`; consumes Meta API quota; zero retention | `check_voice` Phase C |
 
-> **Cost & cleanup behavior:** Offline suites (`338` Pytests, `check_ingestion`, `check_eval --phase 0`, and `npm.cmd run test:e2e`) use deterministic doubles and cost **$0 / 0 API quota**. Hosted test scripts create disposable anonymous users/documents and delete their own test fixtures and `auth.users` rows on teardown.
+> **Cost & cleanup behavior:** Offline Pytests, `check_ingestion`, `check_eval --phase 0`, and `npm.cmd run test:e2e` use deterministic doubles and consume no model API quota. Hosted test scripts create disposable anonymous users/documents and delete their own test fixtures and `auth.users` rows on teardown.
 
 ---
 
@@ -238,12 +239,12 @@ Verify [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health) (`{"status":
 
 ## 7. Reproducible Sample Material
 
-GroundTutor ships with a zero-dependency synthetic 12-page PDF generator in [apps/api/eval/v1/pages.py](apps/api/eval/v1/pages.py) (`build_eval_pdf`, `5,359` bytes, `sha256: d3ff2ac57e59009b24a784bceae24be30a718c4925903ea03ea999df8ba34cb3`).
+**[Download the sample PDF](samples/groundtutor-sample-kelp.pdf)** and upload it in the live app. The same synthetic 12-page document can be regenerated with [apps/api/eval/v1/pages.py](apps/api/eval/v1/pages.py) (`build_eval_pdf`, `5,359` bytes, `sha256: d3ff2ac57e59009b24a784bceae24be30a718c4925903ea03ea999df8ba34cb3`).
 
 - **Provenance:** Invented kelp-farming field notes authored specifically for GroundTutor AI so answers cannot rely on pretraining facts and carry zero external copyright/license burden.
 - **What it tests:** Physical page numbering across blank pages (`3`, `9`), a lexically similar distractor page (`5`), an embedded prompt-injection margin note kept inert (`7`), multi-page facts (`1, 2, 4, 6, 8, 10, 11`), and an origin colophon (`12`).
 
-Export a local copy into your Downloads folder for UI upload without polluting git:
+To regenerate a local copy in your Downloads folder:
 
 ```powershell
 uv run --directory apps/api python -c "from pathlib import Path; from eval.v1.pages import build_eval_pdf; out = Path.home() / 'Downloads' / 'groundtutor-sample-kelp.pdf'; out.write_bytes(build_eval_pdf()); print(out)"
@@ -267,7 +268,7 @@ Try asking *"How do harvest rules protect kelp regrowth?"* (supported citation) 
 
 | Tier | Scope & Doubles | Required Env | Commands (PowerShell from Repo Root) |
 | --- | --- | --- | --- |
-| **1. Offline & Deterministic Security** | Lockfile, formatting, ESLint, Ruff, TypeScript, `338` API Pytests (`FakeSupabase` + scripted model doubles), offline ingestion & eval Phase 0 | None (`$0`) | `git diff --check`<br>`uv lock --project apps/api --check`<br>`npm.cmd run lint`<br>`npm.cmd test`<br>`uv run --directory apps/api --locked python -m scripts.check_ingestion`<br>`uv run --directory apps/api --locked python -m scripts.check_eval --phase 0`<br>`npm.cmd run build` |
+| **1. Offline & Deterministic Security** | Lockfile, formatting, ESLint, Ruff, TypeScript, API Pytests (`FakeSupabase` + scripted model doubles), offline ingestion & eval Phase 0 | No hosted credentials | `git diff --check`<br>`uv lock --project apps/api --check`<br>`npm.cmd run lint`<br>`npm.cmd test`<br>`uv run --directory apps/api --locked python -m scripts.check_ingestion`<br>`uv run --directory apps/api --locked python -m scripts.check_eval --phase 0`<br>`npm.cmd run build` |
 | **2. Playwright Browser E2E** | Desktop (`1440 px`) + narrow mobile (`390 px`, `320 px`) against Next.js `.next-e2e`, Uvicorn, `FakeSupabase`, deterministic doubles, and `eval/v1` PDF | Chromium once (`$0`) | `uv run --directory apps/api playwright install chromium`<br>`npm.cmd run test:e2e` |
 | **3. Provisioned ONNX** | Windowing boundaries and real CPU ONNX `384`-d normalized embeddings | Provisioned E5 (`$0`) | `uv run --directory apps/api --locked python -m scripts.check_chunking`<br>`uv run --directory apps/api --locked python -m scripts.check_e5_onnx` |
 | **4. Hosted DB & RLS** | Live PostgreSQL triggers, RLS isolation, storage policies, and cleanup with disposable accounts | `DATABASE_URL` + `SUPABASE_*` | `uv run --directory apps/api --locked python -m scripts.check_isolation`<br>`uv run --directory apps/api --locked python -m scripts.check_retrieval_isolation`<br>`uv run --directory apps/api --locked python -m scripts.check_reviews`<br>`uv run --directory apps/api --locked python -m scripts.check_eval --phase 1` |
