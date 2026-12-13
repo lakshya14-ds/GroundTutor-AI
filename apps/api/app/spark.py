@@ -11,13 +11,32 @@ proven client.)
 from __future__ import annotations
 
 import base64
+import re
 
 import httpx
 
 from app.smoke import DEFAULT_MODEL, META_ENDPOINT
 
 SPARK_TIMEOUT_S = 60.0
-SPARK_MAX_COMPLETION_TOKENS = 2048
+SPARK_MAX_COMPLETION_TOKENS = 4096
+
+
+def verbatim_span_in_content(quote: str, content: str) -> str | None:
+    """Return the exact contiguous slice in ``content`` matching ``quote``.
+
+    Allows PDF line-wrap differences (runs of whitespace such as ``\\n`` vs ``' '``)
+    while requiring every non-whitespace character to appear verbatim in order.
+    """
+    if quote in content:
+        return quote
+    tokens = quote.split()
+    if not tokens:
+        return None
+    pattern = r"\s+".join(re.escape(token) for token in tokens)
+    match = re.search(pattern, content)
+    if match is None:
+        return None
+    return content[match.start() : match.end()]
 
 
 class SparkUnavailable(Exception):

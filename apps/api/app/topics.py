@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.retrieval.errors import RetrievalError
 from app.smoke import DEFAULT_MODEL, META_ENDPOINT
+from app.spark import verbatim_span_in_content
 
 MAX_TOPICS = 8
 MAX_EVIDENCE_PER_TOPIC = 4
@@ -201,10 +202,11 @@ def validate_topic_response(
             quote = item.quote.strip()
             if not quote:
                 return None, [f"topic {topic_index} evidence {item_index}: blank quote"]
-            if quote not in context.content:
+            matched_quote = verbatim_span_in_content(quote, context.content)
+            if matched_quote is None:
                 label = f"topic {topic_index} evidence {item_index}"
                 return None, [label + ": quote is not verbatim from the cited chunk"]
-            key = (chunk_id, quote)
+            key = (chunk_id, matched_quote)
             if key not in seen_evidence:
                 seen_evidence.add(key)
                 evidence.append(key)

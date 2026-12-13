@@ -32,6 +32,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.smoke import DEFAULT_MODEL, META_ENDPOINT
+from app.spark import verbatim_span_in_content
 
 QuestionKind = Literal["causal", "counterfactual", "paraphrase", "error_diagnosis"]
 QuestionLanguage = Literal["en", "hi"]
@@ -434,24 +435,6 @@ def render_question_context(
     return "\n\n".join(blocks)
 
 
-def _verbatim_span_in_content(quote: str, content: str) -> str | None:
-    """Return the exact contiguous slice in ``content`` matching ``quote``.
-
-    Allows PDF line-wrap differences (runs of whitespace such as ``\\n`` vs ``' '``)
-    while requiring every non-whitespace character to appear verbatim in order.
-    """
-    if quote in content:
-        return quote
-    tokens = quote.split()
-    if not tokens:
-        return None
-    pattern = r"\s+".join(re.escape(token) for token in tokens)
-    match = re.search(pattern, content)
-    if match is None:
-        return None
-    return content[match.start() : match.end()]
-
-
 def _shape_issues(data: object, adapter: TypeAdapter) -> list[str] | None:
     try:
         adapter.validate_python(data)
@@ -522,7 +505,7 @@ def validate_question_response(
             quote = item.quote.strip()
             if not quote:
                 return None, [f"{item_label}: blank quote"]
-            matched_quote = _verbatim_span_in_content(quote, context.content)
+            matched_quote = verbatim_span_in_content(quote, context.content)
             if matched_quote is None:
                 return None, [f"{item_label}: quote is not verbatim from the cited chunk"]
             quote = matched_quote

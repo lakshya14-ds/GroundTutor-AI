@@ -213,3 +213,34 @@ def test_qa_rejects_bad_input():
         answer_question(CONTEXTS, "   ", language="en", client=client)
     with pytest.raises(ValueError):
         answer_question([CONTEXTS[0], CONTEXTS[0]], "Where?", language="en", client=client)
+
+
+def test_wrapped_pdf_whitespace_resolves_to_exact_verbatim_slice():
+    wrapped = QuestionContext(
+        chunk_id=CHUNK_A,
+        page_number=2,
+        paragraph_number=None,
+        content="Cooperative eviction assigns each storage\nnode a bounded freshness lease.",
+    )
+    answered, issues = validate_answer_response(
+        json.loads(
+            answer_reply(
+                True,
+                "Each node holds a bounded freshness lease.",
+                [
+                    claim(
+                        "Each node holds a bounded freshness lease.",
+                        CHUNK_A,
+                        "Cooperative eviction assigns each storage node a bounded freshness lease.",
+                    )
+                ],
+            )
+        ),
+        {CHUNK_A: wrapped},
+        language="en",
+    )
+    assert issues == []
+    assert answered is not None
+    assert answered.claims[0].evidence[0].quote == (
+        "Cooperative eviction assigns each storage\nnode a bounded freshness lease."
+    )

@@ -193,3 +193,34 @@ def test_repeated_invalid_envelope_propagates_topic_invalid():
         extract_topics(CONTEXTS, client=client)
     assert error.value.code == "topic_invalid"
     assert len(client.prompts) == 2
+
+
+def test_wrapped_pdf_whitespace_resolves_to_exact_verbatim_slice():
+    wrapped = TopicContext(
+        chunk_id=CHUNK_A,
+        locator="page 2",
+        content="Cooperative eviction assigns each storage\nnode a bounded freshness lease.",
+    )
+    topics, issues = validate_topic_response(
+        json.loads(
+            reply(
+                [
+                    {
+                        "title": "Cooperative Eviction",
+                        "evidence": [
+                            {
+                                "chunk_id": str(CHUNK_A),
+                                "quote": "Cooperative eviction assigns each storage node a bounded freshness lease.",
+                            }
+                        ],
+                    }
+                ]
+            )
+        ),
+        {CHUNK_A: wrapped},
+    )
+    assert issues == []
+    assert topics is not None
+    assert topics[0].evidence[0][1] == (
+        "Cooperative eviction assigns each storage\nnode a bounded freshness lease."
+    )

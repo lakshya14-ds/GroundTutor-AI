@@ -35,6 +35,7 @@ from app.spark import (
     SparkInvalidEnvelope,
     SparkUnavailable,
     complete_structured,
+    verbatim_span_in_content,
 )
 
 GradeStatus = Literal["met", "partial", "missing", "contradicted"]
@@ -321,16 +322,17 @@ def validate_grade_response(
             quote = entry.quote.strip()
             if not quote:
                 return None, [f"{entry_label}: blank quote"]
-            if quote not in context.content:
+            matched_quote = verbatim_span_in_content(quote, context.content)
+            if matched_quote is None:
                 return None, [f"{entry_label}: quote is not verbatim from the cited chunk"]
-            key = (chunk_id, quote)
+            key = (chunk_id, matched_quote)
             if key in seen:
                 return None, [f"{entry_label}: duplicate evidence"]
             seen.add(key)
             evidence.append(
                 GradeEvidence(
                     chunk_id=chunk_id,
-                    quote=quote,
+                    quote=matched_quote,
                     page_number=context.page_number,
                     paragraph_number=context.paragraph_number,
                 )
