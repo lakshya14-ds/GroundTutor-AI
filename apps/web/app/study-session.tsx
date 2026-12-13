@@ -281,7 +281,14 @@ function Practice({
             </Field>
             <Field>
               <FieldLabel htmlFor="question-kind">Question type</FieldLabel>
-              <select id="question-kind" value={kind} onChange={(event) => setKind(event.target.value as QuestionKind)}>
+              <select
+                id="question-kind"
+                value={kind}
+                onChange={(event) => {
+                  setKind(event.target.value as QuestionKind);
+                  question.reset();
+                }}
+              >
                 {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </Field>

@@ -50,7 +50,7 @@ MAX_CONTEXT_CHARS = 60000
 MAX_RECENT_PROMPTS = 20
 MAX_PROMPT_HISTORY_IN_LLM = 10
 SPARK_TIMEOUT_S = 60.0
-SPARK_MAX_COMPLETION_TOKENS = 2048
+SPARK_MAX_COMPLETION_TOKENS = 4096
 
 _CRITERION_ID = re.compile(r"^[a-z][a-z0-9-_]{0,31}$")
 _DEVANAGARI = re.compile(r"[\u0900-\u097f]")
@@ -387,10 +387,11 @@ def generation_system(
         + " "
         + _DIFFICULTY_GUIDANCE[difficulty]
         + " Reply with JSON only: rubric_version 'v1', a concise prompt, and "
-        f"{MIN_CRITERIA}-{MAX_CRITERIA} criteria with stable IDs (lowercase letters, "
-        "digits, hyphens, underscores, starting with a letter, e.g. c1), concrete "
-        "expected concepts, positive integer weights summing to exactly 100, and evidence "
-        "items naming a supplied chunk ID with an exact verbatim quote. Each concept "
+        f"{MIN_CRITERIA}-{MAX_CRITERIA} criteria (prefer 2-3 focused criteria; "
+        "use 2 unless 3 distinct points are clearly stated) with stable IDs "
+        "(lowercase letters, digits, hyphens, underscores, starting with a letter, e.g. c1), concrete "
+        "expected concepts, positive integer weights summing to exactly 100, and 1 concise verbatim quote "
+        "per criterion naming a supplied chunk ID. Every word of each concept "
         "must stay strictly within what its own cited quotes state, with no extra "
         "claims. The prompt "
         "itself must not reveal the answer, quote the evidence, or mention weights, "
@@ -431,6 +432,24 @@ def render_question_context(
         if len(history) > 1:
             blocks.append("\n".join(history))
     return "\n\n".join(blocks)
+
+
+def _verbatim_span_in_content(quote: str, content: str) -> str | None:
+    """Return the exact contiguous slice in ``content`` matching ``quote``.
+
+    Allows PDF line-wrap differences (runs of whitespace such as ``\\n`` vs ``' '``)
+    while requiring every non-whitespace character to appear verbatim in order.
+    """
+    if quote in content:
+        return quote
+    tokens = quote.split()
+    if not tokens:
+        return None
+    pattern = r"\s+".join(re.escape(token) for token in tokens)
+    match = re.search(pattern, content)
+    if match is None:
+        return None
+    return content[match.start() : match.end()]
 
 
 def _shape_issues(data: object, adapter: TypeAdapter) -> list[str] | None:
@@ -503,8 +522,10 @@ def validate_question_response(
             quote = item.quote.strip()
             if not quote:
                 return None, [f"{item_label}: blank quote"]
-            if quote not in context.content:
+            matched_quote = _verbatim_span_in_content(quote, context.content)
+            if matched_quote is None:
                 return None, [f"{item_label}: quote is not verbatim from the cited chunk"]
+            quote = matched_quote
             key = (chunk_id, quote)
             if key in seen_quotes:
                 return None, [f"{item_label}: duplicate evidence"]
@@ -683,6 +704,14 @@ def generate_question(
         )
         if supported:
             return question
+        if not supported and attempt == 1:
+            issues = [
+                *issues,
+                (
+                    "drop unsupported criteria and write 2 tightly supported criteria "
+                    "using full-sentence quotes whose exact wording supports every claim"
+                ),
+            ]
     message = (
         "A new distinct question could not be written for this topic from the material."
         if duplicate_rejected

@@ -404,3 +404,31 @@ def test_live_matrix_failure_never_reuses_prior_question():
         )
     assert "en/paraphrase" in str(failure.value)
     assert "en/causal" not in str(failure.value)
+
+
+def test_wrapped_pdf_whitespace_resolves_to_exact_verbatim_slice():
+    wrapped = QuestionContext(
+        chunk_id=CHUNK_A,
+        page_number=4,
+        paragraph_number=None,
+        content="Platform operators coordinate\nmulti-sided storage clusters safely.",
+    )
+    criteria = [
+        criterion(
+            "c1",
+            "Operators coordinate clusters",
+            50,
+            CHUNK_A,
+            "Platform operators coordinate multi-sided storage clusters",
+        ),
+        criterion("c2", "Safe coordination", 50, CHUNK_A, "storage clusters safely."),
+    ]
+    question, issues = validate_question_response(
+        json.loads(question_reply("How do platform operators coordinate clusters?", criteria)),
+        {CHUNK_A: wrapped},
+        kind="paraphrase",
+        language="en",
+    )
+    assert issues == [] and question is not None
+    assert question.criteria[0].evidence[0].quote == "Platform operators coordinate\nmulti-sided storage clusters"
+    assert question.criteria[0].evidence[0].quote in wrapped.content
