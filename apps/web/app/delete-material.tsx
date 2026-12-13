@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/button";
 import ErrorNotice from "./error-notice";
 import type { StudyDocument, TutorApi } from "./tutor-api";
 
-export default function DeleteMaterial({ api, document, onDeleted }: {
+export default function DeleteMaterial({ api, document, onDeleted, onReconnect }: {
   api: TutorApi;
   document: StudyDocument;
   onDeleted: (documentId: string) => Promise<void>;
+  onReconnect?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const removal = useMutation({
@@ -35,7 +36,7 @@ export default function DeleteMaterial({ api, document, onDeleted }: {
           <AlertDialog.Description className="text-sm text-muted-foreground wrap-anywhere">
             Permanently delete “{document.title}” and its files, topics, questions, attempts, and mastery.
           </AlertDialog.Description>
-          <ErrorNotice error={removal.error} />
+          <ErrorNotice error={removal.error} onReconnect={onReconnect} />
           <div className="flex flex-wrap justify-end gap-2">
             <AlertDialog.Cancel asChild><Button variant="outline" disabled={removal.isPending}>Cancel</Button></AlertDialog.Cancel>
             <Button variant="destructive" disabled={removal.isPending} onClick={() => removal.mutate()}>

@@ -7,6 +7,7 @@
     "dev": "npm run dev -w apps/web",
     "build": "npm run build -w apps/web",
     "lint": "npm run lint -w apps/web && uv run --project apps/api ruff check apps/api",
-    "test": "npm run typecheck -w apps/web && uv run --project apps/api pytest apps/api/tests"
+    "test": "npm run typecheck -w apps/web && uv run --project apps/api pytest apps/api/tests",
+    "test:e2e": "uv run --project apps/api pytest apps/api/e2e"
   }
 }

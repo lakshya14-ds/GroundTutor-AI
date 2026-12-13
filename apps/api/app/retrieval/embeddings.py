@@ -108,12 +108,12 @@ def _load_session(model_path: Path) -> ort.InferenceSession:
             session = ort.InferenceSession(
                 str(model_path), sess_options=options, providers=["CPUExecutionProvider"]
             )
-        except Exception as error:
+        except Exception:  # noqa: BLE001 - onnxruntime native errors inherit Exception directly
             raise RetrievalError(
                 "model_unavailable",
                 "Embedding weights could not be loaded on this CPU. "
                 "Check the AVX2 requirement and re-provision.",
-            ) from error
+            ) from None
         _sessions[key] = session
     return session
 

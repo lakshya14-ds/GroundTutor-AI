@@ -57,10 +57,15 @@ function Connect() {
 function StudyAccess({ config }: { config: AuthConfig }) {
   const [auth] = useState(() => createClient(config.supabase_url, config.supabase_publishable_key));
   const [session, setSession] = useState<Session | null>();
+  const previousLearnerRef = useRef<string | null>(null);
   const queries = useQueryClient();
   useEffect(() => {
     const { data: { subscription } } = auth.auth.onAuthStateChange((_event, value) => {
-      if (!value) queries.removeQueries({ queryKey: ["learner"] });
+      const nextId = value?.user?.id ?? null;
+      if (!value || (previousLearnerRef.current && previousLearnerRef.current !== nextId)) {
+        queries.removeQueries({ queryKey: ["learner"] });
+      }
+      previousLearnerRef.current = nextId;
       setSession(value);
     });
     return () => subscription.unsubscribe();
@@ -154,8 +159,9 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
       );
       void queries.invalidateQueries({ queryKey: [...libraryKey, "page"] });
     },
-    onError: () => {
-      void queries.invalidateQueries({ queryKey: [...libraryKey, "page"] });
+    onError: async (_error, id) => {
+      await queries.invalidateQueries({ queryKey: [...libraryKey, "page"] });
+      queries.removeQueries({ queryKey: [...libraryKey, id], exact: true });
     },
   });
   const document = listedDoc && listedDoc.status !== "processing" && (!current.data || current.data.id !== listedDoc.id)
@@ -194,6 +200,8 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
     queries.removeQueries({
       predicate: ({ queryKey }) => queryKey[0] === "learner" && queryKey[1] === learnerId && queryKey.includes(documentId),
     });
+    queries.removeQueries({ queryKey: ["learner", learnerId, "mastery"] });
+    queries.removeQueries({ queryKey: ["learner", learnerId, "reviews", "due"] });
     setSelectedId((selected) => selected === documentId ? undefined : selected);
     setPracticeTarget((target) => target?.documentId === documentId ? undefined : target);
     setPage(0);
@@ -328,7 +336,7 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="secondary">{kinds[document.kind]}</Badge>
                 <span className="text-sm text-muted-foreground">{states[document.status]}</span>
-                <div className="ml-auto"><DeleteMaterial key={document.id} api={api} document={document} onDeleted={removeFromLibrary} /></div>
+                <div className="ml-auto"><DeleteMaterial key={document.id} api={api} document={document} onDeleted={removeFromLibrary} onReconnect={reconnect} /></div>
               </div>
               <CardTitle ref={studyHeadingRef} id="study-document-heading" tabIndex={-1} role="heading" aria-level={2} className="document-title outline-none">{document.title}</CardTitle>
             </CardHeader>
@@ -342,7 +350,8 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
             {document.status === "needs_review" &&
               <ReviewPanel api={api} learnerId={learnerId} document={document}
                 onContinue={() => prepare.mutate(document.id)} continuing={prepare.isPending}
-                continueError={document.id === prepare.variables ? prepare.error : null} />}
+                continueError={document.id === prepare.variables ? prepare.error : null}
+                onReconnect={reconnect} />}
             {document.status === "ready" &&
               <StudySession
                 key={`${document.id}:${language}:${practiceTarget?.launch ?? 0}`}

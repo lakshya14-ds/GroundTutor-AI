@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - codex/tutor-workspace
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install API dependencies (locked)
+        run: uv sync --project apps/api --locked
+
+      - name: Verify uv lockfile and whitespace checks
+        run: uv lock --project apps/api --check && git diff --check
+
+      - name: Lint frontend and backend (ESLint + Ruff)
+        run: npm run lint
+
+      - name: Typecheck frontend and run offline Pytest suite
+        run: npm test
+
+      - name: Run offline ingestion verification check
+        run: uv run --directory apps/api --locked python -m scripts.check_ingestion
+
+      - name: Build Next.js frontend
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: uv run --directory apps/api playwright install --with-deps chromium
+
+      - name: Run deterministic browser E2E regression (desktop + mobile)
+        run: npm run test:e2e

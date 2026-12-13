@@ -6,11 +6,25 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean")
+
+
 @dataclass(frozen=True)
 class Settings:
     supabase_url: str = ""
     supabase_publishable_key: str = ""
     cors_origins: tuple[str, ...] = ("http://localhost:3000", "http://127.0.0.1:3000")
+    trust_proxy_headers: bool = False
+    rate_limit_enabled: bool = True
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -51,4 +65,13 @@ class Settings:
                 raise ValueError("SUPABASE_URL must be an HTTPS origin or a local Supabase URL")
         if key and not key.startswith("sb_publishable_"):
             raise ValueError("SUPABASE_PUBLISHABLE_KEY must be a public Supabase publishable key")
-        return cls(supabase_url=url, supabase_publishable_key=key, cors_origins=origins)
+        render_default = _bool_env("RENDER", False)
+        trust_proxy = _bool_env("TRUST_PROXY_HEADERS", render_default)
+        rate_limit_enabled = _bool_env("RATE_LIMIT_ENABLED", True)
+        return cls(
+            supabase_url=url,
+            supabase_publishable_key=key,
+            cors_origins=origins,
+            trust_proxy_headers=trust_proxy,
+            rate_limit_enabled=rate_limit_enabled,
+        )

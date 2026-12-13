@@ -97,6 +97,8 @@ def validate_wav(data: bytes) -> float:
         or bits != 16
         or sample_rate not in SAMPLE_RATES
         or not data_size
+        or data_size < 2
+        or data_size % 2 != 0
     ):
         raise _fail_invalid("This recording could not be read. Try recording again.")
     duration = data_size / (sample_rate * 2)
@@ -209,8 +211,8 @@ def transcribe_audio(client: VoiceClient, *, audio: bytes, language: str) -> str
         body = client.transcribe_raw(audio=audio, language=language)
     except VoiceError:
         raise
-    except Exception as error:
+    except Exception:  # noqa: BLE001 - voice clients may raise arbitrary transport/runtime errors
         raise _fail_unavailable(
             "Transcription is temporarily unavailable. Try again in a moment."
-        ) from error
+        ) from None
     return parse_transcript(body)

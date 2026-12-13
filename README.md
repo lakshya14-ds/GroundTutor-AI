@@ -48,9 +48,10 @@ Open **Mastery** to review scored topics and start targeted practice, or **Due r
 npm run lint
 npm test
 npm run build
+npm run test:e2e
 ```
 
-`npm test` runs web type checking and the API's Pytest suite. The API tests use fixtures and require no credentials.
+`npm test` runs web type checking and the API's offline Pytest suite (`apps/api/tests`, including security isolation, SSRF, untrusted-file, failure-seam, and rate-limit tests). `npm run test:e2e` runs deterministic Playwright Chromium browser regression against the built Next.js frontend and loopback test servers at desktop (`1440 px`) and mobile (`390 px`, `320 px`) widths (requires Chromium installed once via `uv run --directory apps/api playwright install chromium`). Ordinary PR CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint, typecheck, offline Pytest, `scripts.check_ingestion`, `npm run build`, and `npm run test:e2e` with zero hosted credentials.
 
 ## Supabase foundation
 
@@ -61,7 +62,7 @@ npx supabase@3.6.0 start
 npx supabase@3.6.0 db reset --local
 ```
 
-For a new hosted project, apply the migrations with `npx supabase@3.6.0 db push` after linking the correct project, then enable **Allow anonymous sign-ins** under **Authentication → Sign In / Providers**. The repo enables anonymous sign-in for local Supabase in `supabase/config.toml`. Set the project's API origin and publishable key as `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in the ignored `.env`. Use `CORS_ORIGINS` to set a comma-separated list of explicit browser origins.
+For a new hosted project, apply the migrations with `npx supabase@3.6.0 db push` after linking the correct project, then enable **Allow anonymous sign-ins** under **Authentication → Sign In / Providers**. The repo enables anonymous sign-in for local Supabase in `supabase/config.toml`. Set the project's API origin and publishable key as `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in the ignored `.env`. Use `CORS_ORIGINS` to set a comma-separated list of explicit browser origins. Rate limits default on (`RATE_LIMIT_ENABLED=1`) with spoof-resistant proxy header handling (`TRUST_PROXY_HEADERS=0` locally, automatically enabled when `RENDER` is set).
 
 Clients obtain the public Supabase URL and publishable key from `GET /auth/config`, sign in anonymously through Supabase Auth, and send the learner access token as `Authorization: Bearer <token>` to FastAPI. `GET /auth/session` confirms the learner identity. [Supabase anonymous sign-ins](https://supabase.com/docs/guides/auth/auth-anonymous)
 
@@ -144,8 +145,8 @@ The Spark command makes one authenticated request to `POST https://api.meta.ai/v
 ## Hosting setup
 
 - **Supabase** hosts PostgreSQL, anonymous auth, private study material, and the versioned RLS schema.
-- **Vercel** serves the [public frontend](https://project-3treb.vercel.app). It uses Next.js, project root `apps/web`, and the monorepo npm lockfile. Store `NEXT_PUBLIC_API_URL` as a production **Config** variable and redeploy when it changes.
-- **Render** serves the [API](https://groundtutor-ai-api.onrender.com) from Docker root `apps/api`, with health check `/health`. The image provisions the pinned 118 MB quantized multilingual E5 Small model and the intfloat tokenizer at build time. Backend credentials belong in the Render environment. Set `CORS_ORIGINS` to the Vercel production origin.
+- **Vercel** serves the [public frontend](https://project-3treb.vercel.app). It uses Next.js, project root `apps/web`, the monorepo npm lockfile, and response security headers configured in [next.config.ts](apps/web/next.config.ts). Store `NEXT_PUBLIC_API_URL` as a production **Config** variable and redeploy when it changes.
+- **Render** serves the [API](https://groundtutor-ai-api.onrender.com) from Docker root `apps/api`, with health check `/health`. The image installs production dependencies only (`uv sync --locked --no-dev`), provisions the pinned 118 MB quantized multilingual E5 Small model and the intfloat tokenizer at build time, and automatically enables `TRUST_PROXY_HEADERS` when `RENDER` is set. Backend credentials belong in the Render environment. Set `CORS_ORIGINS` to the Vercel production origin.
 - Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, `20261212110000_ocr_review.sql`, `20261212130000_adaptive_difficulty.sql`, and `20261212150000_spaced_repetition.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
 
 ## First-hour verification

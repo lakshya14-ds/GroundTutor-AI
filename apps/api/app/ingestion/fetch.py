@@ -143,20 +143,37 @@ class FetchTransport(Protocol):
     ) -> ExchangeResult: ...
 
 
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+
+
 def validate_ip_literal(value: str) -> str:
     """Return ``value`` if it is a verifiably public IP literal.
 
     Rejects private, loopback, link-local, multicast, unspecified, reserved,
-    and non-global addresses, checking the embedded IPv4 address of mapped
-    IPv6 literals as well. Fails closed on anything unparseable.
+    NAT64, zone-scoped, and non-global addresses, checking embedded IPv4
+    addresses in mapped, IPv4-compatible, 6to4, and Teredo IPv6 literals as
+    well. Fails closed on anything unparseable.
     """
+    raw = value.strip()
+    if "%" in raw:
+        raise IngestionError("url_rejected", _REJECTED_MESSAGE)
     try:
-        address = ipaddress.ip_address(value.strip())
+        address = ipaddress.ip_address(raw)
     except ValueError:
         raise IngestionError("url_rejected", _REJECTED_MESSAGE) from None
     candidates: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [address]
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        candidates.append(address.ipv4_mapped)
+    if isinstance(address, ipaddress.IPv6Address):
+        if address in _NAT64_WELL_KNOWN or address in _NAT64_LOCAL:
+            raise IngestionError("url_rejected", _REJECTED_MESSAGE)
+        if address.ipv4_mapped is not None:
+            candidates.append(address.ipv4_mapped)
+        if address.sixtofour is not None:
+            candidates.append(address.sixtofour)
+        if address.teredo is not None:
+            candidates.extend(address.teredo)
+        if int(address) >> 32 == 0 and int(address) > 1:
+            candidates.append(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
     for candidate in candidates:
         if (
             candidate.is_private
@@ -193,7 +210,7 @@ def validate_url(raw_url: str) -> tuple[str, str, str, int, str]:
         port = parts.port
     except ValueError:
         raise IngestionError("url_rejected", _REJECTED_MESSAGE) from None
-    if not host:
+    if not host or "%" in host:
         raise IngestionError("url_rejected", _REJECTED_MESSAGE)
     default_port = DEFAULT_PORTS[scheme]
     if port is None:

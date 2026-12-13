@@ -309,8 +309,8 @@ def store_topics(
                             for chunk_id in evidence_chunks
                         ],
                     )
-            except Exception as error:
-                raise RetrievalError("indexing_aborted", _ABORTED_MESSAGE) from error
+            except pg_errors.Error:
+                raise RetrievalError("indexing_aborted", _ABORTED_MESSAGE) from None
     conn.commit()
     return topic_ids
 

@@ -76,8 +76,8 @@ def complete_structured(
             },
             timeout=timeout_s,
         )
-    except httpx.RequestError as error:
-        raise SparkUnavailable("Spark transport failed.") from error
+    except httpx.RequestError:
+        raise SparkUnavailable("Spark transport failed.") from None
     if response.status_code == 429 or not response.is_success:
         raise SparkUnavailable(f"Spark returned HTTP {response.status_code}.")
     try:

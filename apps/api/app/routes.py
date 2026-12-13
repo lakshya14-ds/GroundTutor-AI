@@ -34,20 +34,28 @@ from app.contracts import (
     Transcript,
     TutorError,
 )
+from app.limits import enforce_rate_limit
 from app.ocr import OcrError, photo_to_pdf, render_page
 from app.reviews import ensure_utc, interval_for_stage, is_review_due, utc_now
-from app.supabase import BUCKET, CurrentLearner, ensure_success, upstream
+from app.supabase import (
+    BUCKET,
+    CurrentLearner,
+    ensure_success,
+    parse_json,
+    require_rate_limit,
+    upstream,
+)
 
 router = APIRouter()
 DOCUMENT_COLUMNS = "id,title,kind,status,created_at"
-TUTOR_ERRORS = {409: {"model": TutorError}, 503: {"model": TutorError}}
+TUTOR_ERRORS = {409: {"model": TutorError}, 429: {"model": TutorError}, 503: {"model": TutorError}}
 
 
 async def select_owned(learner: CurrentLearner, table: str, select: str, **filters: str) -> list[dict]:
     response = await upstream(
         learner.client, "GET", f"/rest/v1/{table}", params=learner.scoped(select=select, **filters)
     )
-    return ensure_success(response).json()
+    return parse_json(ensure_success(response), expect=list)
 
 
 async def find_document(learner: CurrentLearner, document_id: UUID) -> Document:
@@ -71,7 +79,7 @@ async def remove_document_row(learner: CurrentLearner, document_id: UUID) -> Non
         params=learner.scoped(id=f"eq.{document_id}", select="id"),
         headers={"Prefer": "return=representation"},
     )
-    if not ensure_success(response).json():
+    if not parse_json(ensure_success(response), expect=list):
         raise HTTPException(409, "Document changed before deletion; retry the delete request")
 
 
@@ -82,6 +90,7 @@ async def get_session(learner: CurrentLearner) -> Session:
 
 @router.get("/auth/config", tags=["auth"])
 async def auth_config(request: Request) -> AuthConfig:
+    enforce_rate_limit(request, "public_config")
     settings = request.app.state.settings
     if not (settings.supabase_url and settings.supabase_publishable_key):
         raise HTTPException(503, "The study workspace is temporarily unavailable.")
@@ -90,7 +99,12 @@ async def auth_config(request: Request) -> AuthConfig:
     )
 
 
-@router.post("/documents", status_code=201, tags=["documents"])
+@router.post(
+    "/documents",
+    status_code=201,
+    dependencies=[require_rate_limit("documents_write")],
+    tags=["documents"],
+)
 async def create_document(data: DocumentInput, learner: CurrentLearner) -> Document:
     document_id = uuid4()
     row = {"id": str(document_id), "title": data.title, "kind": data.kind}
@@ -121,7 +135,10 @@ async def create_document(data: DocumentInput, learner: CurrentLearner) -> Docum
         learner.client, "POST", "/rest/v1/documents", params={"select": DOCUMENT_COLUMNS},
         headers={"Prefer": "return=representation"}, json=row,
     )
-    document = Document.model_validate(ensure_success(response).json()[0])
+    rows = parse_json(ensure_success(response), expect=list)
+    if not rows:
+        raise HTTPException(502, "Supabase could not complete the request")
+    document = Document.model_validate(rows[0])
     if pdf is not None:
         try:
             uploaded = await upstream(
@@ -186,7 +203,11 @@ async def download_pdf(learner: CurrentLearner, document_id: UUID) -> bytes:
     return ensure_success(response).content
 
 
-@router.get("/documents/{document_id}/pdf", tags=["documents"])
+@router.get(
+    "/documents/{document_id}/pdf",
+    dependencies=[require_rate_limit("media_read")],
+    tags=["documents"],
+)
 async def get_pdf(document_id: UUID, learner: CurrentLearner) -> Response:
     document = await find_document(learner, document_id)
     if document.kind != "pdf":
@@ -241,7 +262,11 @@ async def get_review(document_id: UUID, learner: CurrentLearner) -> ReviewState:
     )
 
 
-@router.get("/documents/{document_id}/review/{page_number}/image", tags=["documents"])
+@router.get(
+    "/documents/{document_id}/review/{page_number}/image",
+    dependencies=[require_rate_limit("media_read")],
+    tags=["documents"],
+)
 async def get_review_image(
     document_id: UUID, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
 ) -> Response:
@@ -267,7 +292,12 @@ async def get_review_image(
     )
 
 
-@router.post("/documents/{document_id}/review/{page_number}/confirm", responses=TUTOR_ERRORS, tags=["documents"])
+@router.post(
+    "/documents/{document_id}/review/{page_number}/confirm",
+    dependencies=[require_rate_limit("review_write")],
+    responses=TUTOR_ERRORS,
+    tags=["documents"],
+)
 async def confirm_review_page(
     document_id: UUID, data: ReviewConfirm, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
 ) -> ReviewPage:
@@ -278,7 +308,12 @@ async def confirm_review_page(
     )
 
 
-@router.post("/documents/{document_id}/review/{page_number}/skip", responses=TUTOR_ERRORS, tags=["documents"])
+@router.post(
+    "/documents/{document_id}/review/{page_number}/skip",
+    dependencies=[require_rate_limit("review_write")],
+    responses=TUTOR_ERRORS,
+    tags=["documents"],
+)
 async def skip_review_page(
     document_id: UUID, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
 ) -> ReviewPage:
@@ -289,7 +324,12 @@ async def skip_review_page(
     )
 
 
-@router.post("/documents/{document_id}/review/{page_number}/retry", responses=TUTOR_ERRORS, tags=["documents"])
+@router.post(
+    "/documents/{document_id}/review/{page_number}/retry",
+    dependencies=[require_rate_limit("tutor_llm")],
+    responses=TUTOR_ERRORS,
+    tags=["documents"],
+)
 async def retry_review_page(
     document_id: UUID, page_number: Annotated[int, Path(ge=1)], learner: CurrentLearner,
 ) -> ReviewPage:
@@ -303,7 +343,12 @@ async def retry_review_page(
     )
 
 
-@router.post("/documents/{document_id}/prepare", responses=TUTOR_ERRORS, tags=["documents"])
+@router.post(
+    "/documents/{document_id}/prepare",
+    dependencies=[require_rate_limit("documents_prepare")],
+    responses=TUTOR_ERRORS,
+    tags=["documents"],
+)
 async def prepare_document(document_id: UUID, learner: CurrentLearner) -> Document:
     rows = await select_owned(
         learner, "documents", DOCUMENT_COLUMNS + ",source_text,source_url", id=f"eq.{document_id}"
@@ -406,7 +451,12 @@ async def get_reviews(
     return reviews
 
 
-@router.post("/questions", responses=TUTOR_ERRORS, tags=["practice"])
+@router.post(
+    "/questions",
+    dependencies=[require_rate_limit("tutor_llm")],
+    responses=TUTOR_ERRORS,
+    tags=["practice"],
+)
 async def create_question(request: Request, data: QuestionRequest, learner: CurrentLearner) -> Question:
     rows, document = await asyncio.gather(
         select_owned(
@@ -420,7 +470,12 @@ async def create_question(request: Request, data: QuestionRequest, learner: Curr
     return await run_in_threadpool(tutor.run, tutor.create_question, learner.session.id, data, now=app_now(request))
 
 
-@router.post("/attempts", responses=TUTOR_ERRORS, tags=["practice"])
+@router.post(
+    "/attempts",
+    dependencies=[require_rate_limit("tutor_llm")],
+    responses=TUTOR_ERRORS,
+    tags=["practice"],
+)
 async def submit_attempt(request: Request, data: AttemptRequest, learner: CurrentLearner) -> Attempt:
     rows = await select_owned(learner, "questions", "id", id=f"eq.{data.question_id}")
     if not rows:
@@ -428,7 +483,12 @@ async def submit_attempt(request: Request, data: AttemptRequest, learner: Curren
     return await run_in_threadpool(tutor.run, tutor.grade_attempt, learner.session.id, data, now=app_now(request))
 
 
-@router.post("/ask", responses=TUTOR_ERRORS, tags=["practice"])
+@router.post(
+    "/ask",
+    dependencies=[require_rate_limit("tutor_llm")],
+    responses=TUTOR_ERRORS,
+    tags=["practice"],
+)
 async def ask(data: AskRequest, learner: CurrentLearner) -> AskResult:
     require_ready(await find_document(learner, data.document_id))
     return await run_in_threadpool(tutor.run, tutor.ask, learner.session.id, data)
@@ -439,7 +499,12 @@ def require_ready(document: Document) -> None:
         raise tutor.error_response(409, "document_not_ready", "Prepare this document before starting a study session.")
 
 
-@router.post("/transcribe", responses=TUTOR_ERRORS, tags=["practice"])
+@router.post(
+    "/transcribe",
+    dependencies=[require_rate_limit("transcribe")],
+    responses=TUTOR_ERRORS,
+    tags=["practice"],
+)
 async def transcribe(data: TranscribeRequest, learner: CurrentLearner) -> Transcript:
     require_ready(await find_document(learner, data.document_id))
     try:

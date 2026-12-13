@@ -18,12 +18,13 @@ so the dropped layer stays visible to the learner instead of silently lost.
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal, Protocol
 
 import pypdfium2 as pdfium
-from PIL import Image
+from PIL import Image, PngImagePlugin
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from pypdf import PdfWriter
 from pypdf.generic import (
@@ -47,8 +48,14 @@ from app.spark import (
 PHOTO_LIMIT = PDF_LIMIT
 PHOTO_TYPES = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
 MAX_PHOTO_SIDE = 8000
+MAX_PHOTO_PIXELS = MAX_PHOTO_SIDE * MAX_PHOTO_SIDE
 PHOTO_LONG_SIDE = 3000
 PHOTO_JPEG_QUALITY = 90
+
+PngImagePlugin.MAX_TEXT_CHUNK = min(getattr(PngImagePlugin, "MAX_TEXT_CHUNK", 1_048_576), 1_048_576)
+PngImagePlugin.MAX_TEXT_MEMORY = min(
+    getattr(PngImagePlugin, "MAX_TEXT_MEMORY", 4 * 1024 * 1024), 4 * 1024 * 1024
+)
 
 RENDER_LONG_SIDE = 2200
 RENDER_PNG_SOFT_CAP = 1536 * 1024
@@ -290,27 +297,54 @@ def validate_photo(data: bytes | bytearray, media_type: str | None = None) -> by
             "scan_unsupported",
             "This photo could not be read. Use a PNG, JPEG, or WebP image.",
         )
-    try:
-        with Image.open(BytesIO(raw)) as image:
-            image.verify()
-    except Exception:  # noqa: BLE001 - corrupt images fail in arbitrary ways
-        raise OcrError(
-            "scan_unsupported",
-            "This photo could not be read. Use a PNG, JPEG, or WebP image.",
-        ) from None
-    try:
-        with Image.open(BytesIO(raw)) as image:
-            width, height = image.size
-    except Exception:  # noqa: BLE001 - corrupt images fail in arbitrary ways
-        raise OcrError(
-            "scan_unsupported",
-            "This photo could not be read. Use a PNG, JPEG, or WebP image.",
-        ) from None
-    if width < 1 or height < 1 or width > MAX_PHOTO_SIDE or height > MAX_PHOTO_SIDE:
-        raise OcrError(
-            "scan_too_large",
-            "This photo is too large to process. Use a smaller image.",
-        )
+    expected_format = PHOTO_TYPES[detected]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        try:
+            with Image.open(BytesIO(raw)) as image:
+                if image.format != expected_format:
+                    raise OcrError(
+                        "scan_unsupported",
+                        "This photo could not be read. Use a PNG, JPEG, or WebP image.",
+                    )
+                width, height = image.size
+                if (
+                    width < 1
+                    or height < 1
+                    or width > MAX_PHOTO_SIDE
+                    or height > MAX_PHOTO_SIDE
+                    or width * height > MAX_PHOTO_PIXELS
+                ):
+                    raise OcrError(
+                        "scan_too_large",
+                        "This photo is too large to process. Use a smaller image.",
+                    )
+                image.verify()
+        except OcrError:
+            raise
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise OcrError(
+                "scan_too_large",
+                "This photo is too large to process. Use a smaller image.",
+            ) from None
+        except Exception:  # noqa: BLE001 - corrupt images fail in arbitrary ways
+            raise OcrError(
+                "scan_unsupported",
+                "This photo could not be read. Use a PNG, JPEG, or WebP image.",
+            ) from None
+        try:
+            with Image.open(BytesIO(raw)) as image:
+                image.load()
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise OcrError(
+                "scan_too_large",
+                "This photo is too large to process. Use a smaller image.",
+            ) from None
+        except Exception:  # noqa: BLE001 - truncated/corrupt pixel streams fail on decode
+            raise OcrError(
+                "scan_unsupported",
+                "This photo could not be read. Use a PNG, JPEG, or WebP image.",
+            ) from None
     return raw
 
 
@@ -324,22 +358,37 @@ def photo_to_pdf(data: bytes) -> bytes:
     """
     raw = validate_photo(data)
     detected = _photo_format(raw) or "image/jpeg"
-    with Image.open(BytesIO(raw)) as image:
-        width, height = image.size
-        longest = max(width, height)
-        if detected == "image/jpeg" and longest <= PHOTO_LONG_SIDE:
-            jpeg, out_width, out_height = raw, width, height
-        else:
-            frame = image.convert("RGB")
-            if longest > PHOTO_LONG_SIDE:
-                scale = PHOTO_LONG_SIDE / longest
-                frame = frame.resize(
-                    (max(1, round(width * scale)), max(1, round(height * scale)))
-                )
-            out_width, out_height = frame.size
-            buffer = BytesIO()
-            frame.save(buffer, format="JPEG", quality=PHOTO_JPEG_QUALITY)
-            jpeg = buffer.getvalue()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        try:
+            with Image.open(BytesIO(raw)) as image:
+                width, height = image.size
+                longest = max(width, height)
+                if detected == "image/jpeg" and longest <= PHOTO_LONG_SIDE:
+                    jpeg, out_width, out_height = raw, width, height
+                else:
+                    frame = image.convert("RGB")
+                    if longest > PHOTO_LONG_SIDE:
+                        scale = PHOTO_LONG_SIDE / longest
+                        frame = frame.resize(
+                            (max(1, round(width * scale)), max(1, round(height * scale)))
+                        )
+                    out_width, out_height = frame.size
+                    buffer = BytesIO()
+                    frame.save(buffer, format="JPEG", quality=PHOTO_JPEG_QUALITY)
+                    jpeg = buffer.getvalue()
+        except OcrError:
+            raise
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise OcrError(
+                "scan_too_large",
+                "This photo is too large to process. Use a smaller image.",
+            ) from None
+        except Exception:  # noqa: BLE001 - malformed pixel streams fail in arbitrary ways
+            raise OcrError(
+                "scan_unsupported",
+                "This photo could not be read. Use a PNG, JPEG, or WebP image.",
+            ) from None
     if len(jpeg) > PHOTO_LIMIT:
         raise OcrError(
             "scan_too_large",

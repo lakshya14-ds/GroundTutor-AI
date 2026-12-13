@@ -38,8 +38,8 @@ function MarkedDraft({ text, spans }: { text: string; spans: ReviewSpan[] }) {
   return <p className="readable-text">{parts}</p>;
 }
 
-function PageImage({ api, learnerId, documentId, title, page }: {
-  api: TutorApi; learnerId: string; documentId: string; title: string; page: number;
+function PageImage({ api, learnerId, documentId, title, page, onReconnect }: {
+  api: TutorApi; learnerId: string; documentId: string; title: string; page: number; onReconnect?: () => void;
 }) {
   const image = useQuery({
     queryKey: ["learner", learnerId, "review-image", documentId, page],
@@ -57,7 +57,7 @@ function PageImage({ api, learnerId, documentId, title, page }: {
   if (image.isPending) return <p role="status">Loading page image…</p>;
   if (image.isError || !url) return (
     <div className="flex flex-col items-start gap-2">
-      <ErrorNotice error={image.error} />
+      <ErrorNotice error={image.error} onReconnect={onReconnect} />
       <Button variant="outline" size="sm" onClick={() => image.refetch()}>Reload image</Button>
     </div>
   );
@@ -68,8 +68,8 @@ function PageImage({ api, learnerId, documentId, title, page }: {
   );
 }
 
-function ReviewPageCard({ api, learnerId, document, page }: {
-  api: TutorApi; learnerId: string; document: StudyDocument; page: ReviewPage;
+function ReviewPageCard({ api, learnerId, document, page, onReconnect }: {
+  api: TutorApi; learnerId: string; document: StudyDocument; page: ReviewPage; onReconnect?: () => void;
 }) {
   const queries = useQueryClient();
   const reviewKey = ["learner", learnerId, "review", document.id];
@@ -107,7 +107,7 @@ function ReviewPageCard({ api, learnerId, document, page }: {
         <Badge variant={decided ? "default" : "secondary"}>{pageStates[page.status]}</Badge>
       </div>
       <div className="review-grid">
-        <PageImage api={api} learnerId={learnerId} documentId={document.id} title={document.title} page={page.page_number} />
+        <PageImage api={api} learnerId={learnerId} documentId={document.id} title={document.title} page={page.page_number} onReconnect={onReconnect} />
         <div className="flex min-w-0 flex-col gap-3">
           <section aria-label={`Recognized text for page ${page.page_number}`}>
             <h4 className="mb-1 text-sm font-semibold">Recognized text</h4>
@@ -137,7 +137,7 @@ function ReviewPageCard({ api, learnerId, document, page }: {
             )}
           </div>
           {(decide.isPending || retry.isPending) && <p role="status">Saving your review…</p>}
-          <ErrorNotice error={decide.error ?? retry.error} />
+          <ErrorNotice error={decide.error ?? retry.error} onReconnect={onReconnect} />
           {page.status === "confirmed" && <p role="status" className="text-sm text-muted-foreground">Confirmed. Only this text enters your study material.</p>}
           {page.status === "skipped" && <p role="status" className="text-sm text-muted-foreground">Skipped. This page contributes no text.</p>}
         </div>
@@ -146,13 +146,14 @@ function ReviewPageCard({ api, learnerId, document, page }: {
   );
 }
 
-export default function ReviewPanel({ api, learnerId, document, onContinue, continuing, continueError }: {
+export default function ReviewPanel({ api, learnerId, document, onContinue, continuing, continueError, onReconnect }: {
   api: TutorApi;
   learnerId: string;
   document: StudyDocument;
   onContinue: () => void;
   continuing: boolean;
   continueError: Error | null;
+  onReconnect?: () => void;
 }) {
   const review = useQuery({
     queryKey: ["learner", learnerId, "review", document.id],
@@ -167,7 +168,7 @@ export default function ReviewPanel({ api, learnerId, document, onContinue, cont
         correct the text, then confirm it. Skipped pages stay out of topics, questions, and answers.
       </p>
       {review.isPending && <p role="status">Loading pages to review…</p>}
-      <ErrorNotice error={review.error} />
+      <ErrorNotice error={review.error} onReconnect={onReconnect} />
       {review.isError && <Button variant="outline" className="self-start" onClick={() => review.refetch()}>Reload review</Button>}
       {review.isSuccess && pages.length === 0 && (
         <p role="status">Nothing is waiting for review. Continue preparation to finish.</p>
@@ -175,7 +176,7 @@ export default function ReviewPanel({ api, learnerId, document, onContinue, cont
       <div className={cn("flex flex-col gap-4")}>
         {pages.map((page) => (
           <ReviewPageCard key={`${page.page_number}:${page.status}`} api={api} learnerId={learnerId}
-            document={document} page={page} />
+            document={document} page={page} onReconnect={onReconnect} />
         ))}
       </div>
       {review.isSuccess && (
@@ -185,7 +186,7 @@ export default function ReviewPanel({ api, learnerId, document, onContinue, cont
               ? `Confirm or skip ${unresolved.length} remaining page${unresolved.length === 1 ? "" : "s"}`
               : "Continue preparation"}
           </Button>
-          <ErrorNotice error={continueError} />
+          <ErrorNotice error={continueError} onReconnect={onReconnect} />
         </div>
       )}
     </CardContent>
