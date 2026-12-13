@@ -1,161 +1,275 @@
 # GroundTutor AI
 
-GroundTutor turns PDFs, pasted notes, and web pages into conceptual practice in English and Hindi. The study workspace grades typed answers, answers questions about the active source, and opens exact citations at the PDF page or extracted passage. See the official [Edvinci PS-01 brief](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/1) and the [agent handoff](agent.md).
+GroundTutor AI turns PDFs, handwritten scans/photos, pasted notes, and public web articles into source-grounded conceptual practice in English and Hindi. Every topic, question, grade, and **Ask the source** answer ties back to verified verbatim quotations and exact one-based page or paragraph citations—refusing cleanly when support is absent rather than guessing.
 
-## Project documentation
+Solo entry for the [Edvinci AI Hackathon PS-01 brief](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/1) ([rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules)).
 
-| Guide | Use it for |
+- **Public Web App (Vercel):** [project-3treb.vercel.app](https://project-3treb.vercel.app)
+- **Public API (Render):** [health](https://groundtutor-ai-api.onrender.com/health) · [interactive docs](https://groundtutor-ai-api.onrender.com/docs) · [OpenAPI JSON](https://groundtutor-ai-api.onrender.com/openapi.json) *(Free tier may take ~20–30 s on first wake after 15+ minutes idle)*
+- **Demo Status:** Pending project owner recording/narration after the codebase is finalized (no demo video, script, or storyboard is included here).
+
+---
+
+## Documentation Map
+
+| Guide | Covers |
 | --- | --- |
-| [PRD](PRD.md) | Learner requirements, acceptance conditions, and feature readiness |
-| [Architecture](ARCHITECTURE.md) | Components, request flows, and service boundaries |
-| [Code style](CODE_STYLE.md) | Conventions for Python, SQL, TypeScript, and React |
-| [Database](DATABASE.md) | Schema, storage, relationships, and migrations |
-| [Design system](DESIGN%20SYSTEM.md) | Visual tokens, components, and accessible interaction patterns |
-| [Security](SECURITY.md) | Auth, isolation, confidential data, and grounding controls |
-| [Testing](TESTING.md) | Local checks, hosted gates, and browser acceptance |
+| [PRD](PRD.md) | Learner requirements, acceptance criteria, and feature status |
+| [Architecture](ARCHITECTURE.md) | Web/API/worker boundaries, retrieval & review pipelines, and deployment topology |
+| [Code style](CODE_STYLE.md) | Python, SQL, TypeScript, React, and error-handling conventions |
+| [Database](DATABASE.md) | PostgreSQL 17 + `pgvector` schema, RLS, Storage policies, triggers, and migrations |
+| [Design system](DESIGN%20SYSTEM.md) | Semantic tokens, shadcn/ui primitives, keyboard focus, and `320 px`+ responsive rules |
+| [Security](SECURITY.md) | Auth, pool hygiene, SSRF/media bounds, rubric secrecy, deletion, and rate limits |
+| [Testing](TESTING.md) | Offline checks, Playwright E2E, CI, hosted DB/model gates, and browser acceptance |
+| [Third-party notices](THIRD_PARTY_NOTICES.md) | Verified dependency/model licenses, sample provenance, and outbound license status |
+| [Agent handoff](agent.md) | Milestone ownership, contracts, verification logs, and remaining work |
+| [Agent rules](AGENTS.md) | Iteration documentation and migration workflow |
 
-See [AGENTS.md](AGENTS.md) for the iteration workflow and [agent.md](agent.md) for ownership, recorded verification, and remaining work.
+---
 
-## Run locally
+## Learner Flow & Feature Status
 
-Use Node.js 22.13 or newer, npm, Python 3.12+, and uv. Run these commands from the repository root. In PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`.
+1. **Anonymous session & empty library:** Learners click **Start studying** to create an anonymous Supabase identity with an isolated library (`GET /documents`).
+2. **Import & prepare (`pdf`, `text`, `url`, `photo`):**
+   - **Text PDFs** (`<= 8 MiB`, `<= 500` pages) index per physical page via `pypdf` and store privately in Supabase Storage.
+   - **Scanned PDFs / handwritten photos** (PNG/JPEG/WebP `<= 8 MiB`, `<= 8000 px` per side, `<= 64 MP`) render page images (`pypdfium2`), transcribe via Spark multimodal OCR, and pause in `needs_review` so the learner confirms edited text or skips pages beside the source image before indexing.
+   - **Pasted notes** (`<= 100,000` chars) preserve one-based paragraph numbers.
+   - **Public URLs** fetch through an SSRF-hardened client and extract HTML text via Trafilatura with a paste fallback.
+3. **Practice, EN/HI switching & voice answers:** Select a topic and question kind (`causal`, `counterfactual`, `paraphrase`, `error_diagnosis`) in English or Hindi at server-managed adaptive difficulty (`easy`, `medium`, `hard`). Optionally record a spoken answer (`<= 120 s`, `<= 6 MiB` 16/24 kHz mono WAV converted in-browser), review/edit the transcript (`POST /transcribe`), and submit for rubric-based grading (`0–100` or `null` when ungradable).
+4. **Exact citations & grounded Q&A:** Click any quote citation to focus and open the rendered PDF page or highlighted extracted passage (`Escape` restores focus). Use **Ask the source** (`POST /ask`) for cited answers or `outside_source` refusals when claims lack source support.
+5. **Mastery, spaced reviews & deletion:** Two scores `< 60` (including `0`) flag a topic **Needs practice** in **Mastery** and schedule a **Due review** (`1 -> 3 -> 7 -> 7` days on `>= 60`; reset to `1` day on `< 60`). **Delete material** cancels safely or permanently removes the private PDF and cascades chunks, topics, questions, rubrics, attempts, mastery, review rows, and OCR drafts.
+
+| Capability | Status | Notes |
+| --- | --- | --- |
+| Auth, RLS, two-learner isolation & deletion cascade | Verified | Offline Pytest, hosted `check_isolation`, and live public verification pass cleanly |
+| PDF, notes, URL & OCR scan/photo intake | Verified | Offline fixtures, hosted gates, and live public smoke pass cleanly |
+| Retrieval, EN/HI questions, grading, Q&A & adaptive/spaced reviews | Verified | `eval/v1` + hosted gates + local & public Playwright flows pass cleanly |
+| Sliding-window rate limits, SSRF, file-bomb & pool hardening | Verified | `64` dedicated security tests in `apps/api/tests/test_security_*.py` + CI |
+| Real hardware microphone capture (`POST /transcribe`) | Unverified | Verified with synthesized WAV (`check_voice`) and scripted browser double; no hardware mic test run |
+| Local Docker CLI (`supabase start` / `db reset`) | Unverified | Migrations verified on hosted Supabase; API Dockerfile builds cleanly on Render |
+
+---
+
+## Architecture & Evidence Validation
+
+GroundTutor splits browser interaction, API enforcement, and persistent/model boundaries cleanly—see [ARCHITECTURE.md](ARCHITECTURE.md), [DATABASE.md](DATABASE.md), and [SECURITY.md](SECURITY.md) for module-level detail:
+
+- **Web (`apps/web`):** Next.js App Router (TypeScript, Tailwind, shadcn/ui, TanStack Query, `react-pdf`, Recharts) with baseline HTTP security headers in [next.config.ts](apps/web/next.config.ts). Fetches Supabase config from `GET /auth/config`, attaches the learner bearer token in [tutor-api.ts](apps/web/app/tutor-api.ts), transparently refreshes expired sessions once on `401`, and partitions query caches by learner ID.
+- **API (`apps/api`):** FastAPI resolves learner JWTs through Supabase Auth, enforces sliding-window per-identity/per-IP limits ([limits.py](apps/api/app/limits.py)), shares a cookie-less keep-alive `NoopCookieJar` HTTP pool (`follow_redirects=False`, `trust_env=False`), and offloads blocking extraction, ONNX inference, Postgres transactions, and model calls from the event loop.
+- **Supabase:** PostgreSQL 17 with `pgvector(384)`, GIN full-text index (`chunks_content_fts`), row-level security across all 10 tables, private `private.question_rubrics` denied to learner roles, private `study-materials` PDF bucket, and transactional triggers maintaining mastery streaks, adaptive difficulty, and review schedules.
+- **Evidence-validation path:**
+  1. Ingestion normalizes units cleanly and attaches dense one-based page/paragraph locators.
+  2. Queries/passages embed via local CPU ONNX E5 (`384`-d L2-normalized vectors), rank via owner/document-scoped lexical + exact cosine search fused with RRF (`k=60`, top `8` hits).
+  3. Spark outputs (topics, questions + rubrics, grading decisions, Q&A claims) must reference in-context `chunk_id`s with exact contiguous canonical substrings; a separate Spark verification pass checks answerability/support before persistence or display, with one bounded retry before safe typed abstention/refusal.
+
+---
+
+## Models, Inference Locations & Prerequisites
+
+| Model | Purpose | Where Inference Runs | Required Credentials & Quota | Verification Gates |
+| --- | --- | --- | --- | --- |
+| `intfloat/multilingual-e5-small` (`614241f`, `470 MB` FP32 ONNX + `17 MB` tokenizer, MIT) | Windowing (`500` tokens, `50` overlap) & `384`-d embeddings | Local CPU via `onnxruntime` (`apps/api/.onnx/e5-small`, x86-64 AVX2) | None (one-time ~487 MB Hugging Face download via `provision_e5_onnx`; verified by SHA-256) | `check_chunking`, `check_e5_onnx`, `check_retrieval`, `check_qa`, `check_eval` |
+| `Xenova/multilingual-e5-small` (`761b726`, `118 MB` quantized ONNX, MIT) | Memory-bounded `384`-d embeddings for production Docker | Render Docker container (`E5_ONNX_QUANTIZED=1`, `1` ONNX thread) | None (downloaded during Docker image build) | Render deploy build + live API `prepare`/`ask` |
+| `muse-spark-1.3` (`META_SPARK_MODEL`) | Topic extraction, question gen/verification, grading/verification, grounded Q&A, multimodal OCR | Remote HTTPS (`api.meta.ai/v1/chat/completions`) | `META_API_KEY`; consumes Meta Model API quota & ~5–45 s latency per live call | `app.smoke spark`, `check_topics`, `check_questions`, `check_grading`, `check_qa`, `check_scans`, `check_adaptive`, `check_eval --phase 2` |
+| `muse-voice-transcribe-1.0` | Stateless spoken-answer transcription (16/24 kHz mono WAV) | Remote HTTPS (`api.meta.ai/v1/asr/transcribe`) | `META_API_KEY`; consumes Meta Voice API quota; zero audio persistence | `check_voice` Phase C |
+
+> **Cost & cleanup note:** Offline Pytests (`338` tests), `scripts.check_ingestion`, `check_eval --phase 0`, and Playwright E2E (`npm.cmd run test:e2e`) use deterministic doubles and cost **$0 / 0 API quota**. Hosted gates (`check_isolation`, `check_adaptive`, `check_eval`, etc.) create disposable anonymous Supabase identities/documents and delete their own test rows/storage objects at teardown; live model gates incur Meta API usage under the configured `META_API_KEY`.
+
+---
+
+## Local Setup (Windows PowerShell)
+
+Prerequisites: **Node.js `>= 22.13`**, **Python `>= 3.12`**, **uv**, **Git**, plus optional **Docker** (only for local Supabase CLI stack) and an x86-64 AVX2 CPU for `onnxruntime` wheels.
+
+> In Windows PowerShell, use `npm.cmd` if execution policy blocks `npm.ps1`. Non-Windows shells can use `npm` and `cp .env.example .env`.
+
+### 1. Install dependencies & configure `.env`
 
 ```powershell
-npm ci
+npm.cmd ci
 uv sync --project apps/api --locked
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Run each server in a separate terminal.
+Edit the ignored root `.env` (reference [.env.example](.env.example)):
 
-```powershell
-npm run dev
-```
+| Variable | Needed For | Notes |
+| --- | --- | --- |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Running API + hosted DB gates | Supabase project URL and publishable key |
+| `DATABASE_URL` | Running API + hosted DB gates | Supabase **Connect → Session pooler** URI (IPv4-compatible; percent-encode special password chars) |
+| `META_API_KEY`, `META_SPARK_MODEL` | Live tutoring, OCR, voice & live gates | `META_SPARK_MODEL` defaults to `muse-spark-1.3` |
+| `CORS_ORIGINS` | Browser requests to API | Comma-separated explicit origins (`http://localhost:3000,http://127.0.0.1:3000` locally) |
+| `RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS` | Rate-limit behavior | `1` and `0` locally (`RENDER` auto-enables `TRUST_PROXY_HEADERS`) |
+| `E5_ONNX_QUANTIZED`, `E5_ONNX_DIR` | Embeddings path/precision | Omit locally for default FP32 (`apps/api/.onnx/e5-small`); Docker sets `E5_ONNX_QUANTIZED=1` |
+| `NEXT_PUBLIC_API_URL` | Web app -> API URL | Defaults to `http://127.0.0.1:8000`; set in `apps/web/.env.local` for custom origins |
 
-```powershell
-uv run --directory apps/api uvicorn app.main:app --reload --port 8000
-```
+### 2. Apply Supabase migrations & enable anonymous auth
 
-Open [the web app](http://localhost:3000), [the API health route](http://127.0.0.1:8000/health), or [the API docs](http://127.0.0.1:8000/docs). Health returns `{"status":"ok"}` and verifies FastAPI liveness.
+All 6 chronological migrations live in [supabase/migrations](supabase/migrations/): `20261211170000_study_foundation.sql` through `20261212150000_spaced_repetition.sql`.
 
-To exercise the workspace, apply the foundation and retrieval migrations, enable anonymous sign-ins, set the Supabase credentials and `META_API_KEY`, and provision the ONNX weights below. Select **Start studying**, import material, choose a topic and question type, and submit an answer. Use **Tutor language** to start an English or Hindi session for the same material. Click a page or paragraph under **Original source evidence** to open it. **Ask the source** uses the active document.
+- **Hosted test/prod project:** Link and run `npx supabase@3.6.0 db push` (or apply via PostgreSQL `DATABASE_URL`), then enable **Authentication → Sign In / Providers → Allow anonymous sign-ins**.
+- **Local Supabase (requires Docker):**
+  ```powershell
+  npx supabase@3.6.0 start
+  npx supabase@3.6.0 db reset --local
+  ```
 
-The browser defaults to `http://127.0.0.1:8000`. Set `NEXT_PUBLIC_API_URL` in `apps/web/.env.local` or the frontend build environment for a different API origin, and include the frontend's origin in the API's `CORS_ORIGINS`.
-
-Open **Mastery** to review scored topics and start targeted practice, or **Due reviews** to complete scheduled 1/3/7-day reviews for weak topics. A topic becomes weak after two scores below 60, including numeric zero, and schedules its first review 1 day later. Ungraded answers do not count. During a due review, scoring 60 or higher advances the cadence (`1 -> 3 -> 7` days, staying at 7 days thereafter), while scoring below 60 resets the next check to 1 day. Use **Delete material** on a selected source to permanently remove the source and its study history.
-
-```powershell
-npm run lint
-npm test
-npm run build
-npm run test:e2e
-```
-
-`npm test` runs web type checking and the API's offline Pytest suite (`apps/api/tests`, including security isolation, SSRF, untrusted-file, failure-seam, and rate-limit tests). `npm run test:e2e` runs deterministic Playwright Chromium browser regression against the built Next.js frontend and loopback test servers at desktop (`1440 px`) and mobile (`390 px`, `320 px`) widths (requires Chromium installed once via `uv run --directory apps/api playwright install chromium`). Ordinary PR CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint, typecheck, offline Pytest, `scripts.check_ingestion`, `npm run build`, and `npm run test:e2e` with zero hosted credentials.
-
-## Supabase foundation
-
-Use PostgreSQL 17 and the versioned migration in `supabase/migrations`. To reproduce it on a clean local Supabase stack, run the following from the repository root with Docker running.
-
-```powershell
-npx supabase@3.6.0 start
-npx supabase@3.6.0 db reset --local
-```
-
-For a new hosted project, apply the migrations with `npx supabase@3.6.0 db push` after linking the correct project, then enable **Allow anonymous sign-ins** under **Authentication → Sign In / Providers**. The repo enables anonymous sign-in for local Supabase in `supabase/config.toml`. Set the project's API origin and publishable key as `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in the ignored `.env`. Use `CORS_ORIGINS` to set a comma-separated list of explicit browser origins. Rate limits default on (`RATE_LIMIT_ENABLED=1`) with spoof-resistant proxy header handling (`TRUST_PROXY_HEADERS=0` locally, automatically enabled when `RENDER` is set).
-
-Clients obtain the public Supabase URL and publishable key from `GET /auth/config`, sign in anonymously through Supabase Auth, and send the learner access token as `Authorization: Bearer <token>` to FastAPI. `GET /auth/session` confirms the learner identity. [Supabase anonymous sign-ins](https://supabase.com/docs/guides/auth/auth-anonymous)
-
-| Routes | Current behavior |
-| --- | --- |
-| `POST /documents` | Creates a pending study source from JSON. Send `title`, `kind`, and `text`, `url`, `content_base64` for PDF, or `content_base64` for a photo. PDFs and photo-derived PDFs are stored privately. |
-| `POST /documents/{id}/prepare` | Extracts, embeds, and finds topics for an owned source. The workspace calls it after upload. A failed or interrupted source can be prepared again. Scanned pages park the source in `needs_review` until the learner confirms or skips each page. |
-| `GET /documents/{id}/review`, `GET /documents/{id}/review/{page}/image` | Lists per-page drafts with uncertain spans, and renders one owned page image for review. |
-| `POST /documents/{id}/review/{page}/confirm`, `/skip`, `/retry` | Confirms edited text, skips a page, or retries recognition for one owned page. |
-| `GET /documents`, `GET /documents/{id}`, `DELETE /documents/{id}` | Lists, reads and deletes owned sources. PDF deletion removes the private object before cascading the database rows. |
-| `GET /documents/{id}/topics`, `GET /mastery`, `GET /reviews` | Returns learner-owned rows. Mastery ranks weak topics first and reports source and topic titles, graded and low-score counts, and the weakness flag (`document_id` optional). `GET /reviews` returns persisted spaced-repetition rows ordered by `due_at.asc,topic_id.asc`, with optional `due_only` and `document_id` filters plus `stage`, `interval_days`, and `is_due`. |
-| `GET /documents/{id}/pdf`, `GET /documents/{id}/chunks/{chunk_id}` | Opens the owned private PDF or exact extracted passage. |
-| `POST /questions`, `POST /attempts`, `POST /ask` | Generates a verified question, stores a graded attempt, or returns a cited answer or source refusal. Service errors expose a safe message and stable code. |
-| `POST /transcribe` | Transcribes one spoken answer on a ready owned source and returns editable text. Audio is never stored. |
-
-PDFs are capped at 8 MiB decoded, text at 100,000 characters, and HTTP request bodies at the base64 size for 8 MiB plus 8 KiB for JSON overhead. Photos accept PNG, JPEG, and WebP up to 8 MiB and 8000 px per side, and are stored as a normalized one-page private PDF. Spoken answers upload mono 16-bit WAV at 16 or 24 kHz up to 120 seconds and 6 MiB; the browser records and converts locally. URL intake records HTTP(S) URLs without fetching them. Use OpenAPI at `/openapi.json` for the exact payloads.
-
-Preparation calls the ingestion service in `apps/api/app/ingestion/`: text-based PDF pages via `pypdf` (physical page numbers), pasted notes (deterministic paragraph numbers), and public articles via Trafilatura behind an SSRF-safe fetcher (public destinations only, pinned connections, redirect/hop caps, 2 MiB streamed cap, paste fallback). Pages without a usable text layer render at bounded pixel size and transcribe through Spark multimodal with one image per request and at most 20 OCR pages per document; nothing is indexed until the learner confirms each page. Run the offline three-input check from the repo root.
-
-```powershell
-uv run --directory apps/api --locked python -m scripts.check_ingestion
-```
-
-It extracts generated PDF, notes, and article fixtures twice each, verifies the exact chunk rows the next phase will consume, and prints them as JSON.
-
-## Retrieval and topics
-
-The API windows ingestion units with the pinned E5 tokenizer (500 tokens, 50 overlap, pages never joined), embeds them with multilingual E5 Small ONNX, retrieves with scoped lexical plus pgvector cosine search fused by RRF, and extracts Spark topics with verbatim evidence. Provision the weights once (470 MB download, git-ignored; x86-64 with AVX2):
+### 3. Provision pinned E5 ONNX weights (once)
 
 ```powershell
 uv run --directory apps/api python -m scripts.provision_e5_onnx
 ```
 
-Weights land in `apps/api/.onnx/e5-small` (override with `E5_ONNX_DIR`). Source: `intfloat/multilingual-e5-small` at revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`; the loader verifies sizes and SHA-256 digests. Run the gates from the repo root:
+### 4. Start web & API servers
+
+Run in two separate PowerShell terminals from the repository root:
 
 ```powershell
-uv run --directory apps/api python -m scripts.check_chunking
-uv run --directory apps/api python -m scripts.check_e5_onnx
-uv run --directory apps/api python -m scripts.check_retrieval
-uv run --directory apps/api python -m scripts.check_retrieval_isolation
-uv run --directory apps/api python -m scripts.check_topics
-uv run --directory apps/api python -m scripts.check_questions
-uv run --directory apps/api python -m scripts.check_grading
-uv run --directory apps/api python -m scripts.check_qa
-uv run --directory apps/api python -m scripts.check_scans
-uv run --directory apps/api python -m scripts.check_voice
-uv run --directory apps/api python -m scripts.check_adaptive
-uv run --directory apps/api python -m scripts.check_reviews
-uv run --directory apps/api python -m scripts.check_eval --phase all
+# Terminal 1 (Web: http://localhost:3000)
+npm.cmd run dev
 ```
 
-`check_scans` verifies scan and photo fixtures offline, the review/confirm/retry flow with isolation and deletion on the test database, and live Spark multimodal transcription of a scan and a photo. `check_voice` verifies WAV validation, error mapping, and the DTO boundary offline, ownership and zero persistence on the test database, and live transcription of locally synthesized speech. `check_adaptive` verifies server-selected difficulty, transition boundaries, repeat-question suppression, concurrent attempt serialization, duplicate question avoidance, cross-user/cross-document isolation, and live generation across `easy`, `medium`, and `hard`. `check_reviews` verifies clock-controlled 1/3/7-day scheduling and `< 60` reset, exact `0`/`59`/`60`/`null` boundaries, ordinary practice preservation, historical backfill idempotency, replay/concurrent attempt safety, and two-user/two-document isolation plus deletion cleanup.
+```powershell
+# Terminal 2 (API: http://127.0.0.1:8000)
+uv run --directory apps/api uvicorn app.main:app --reload --port 8000
+```
 
-`check_questions` verifies the question service on disposable fixtures (cross-owner denial, clean abstention, atomic rubric store, rubric privacy over REST) and, with `META_API_KEY`, generates all four kinds live in English and Hindi. `check_grading` verifies scoring, null-score persistence, stale-evidence failure, cross-user denial, and attempt privacy, then grades five hand-labeled answers plus injection-only and Hindi answers live. `check_qa` verifies active-document scoping and refusal projection, then matches supported EN/HI answers and unrelated, similar, and instruction-only refusals live. `check_eval` runs the fixed v1 grounding evaluation (`--phase 0|1|2|3|all`, `--finalize` with a manual support review) against the frozen labeled set and unseen 12-page PDF in `apps/api/eval/v1/`; per-case records and `J1`–`J5` metrics land in git-ignored `eval/v1/results/`.
+Verify [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health) (`{"status":"ok"}`), [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs), and [http://localhost:3000](http://localhost:3000).
 
-Provision the E5 artifacts for `check_chunking`, `check_e5_onnx`, `check_retrieval`, and the live phase of `check_qa`. `check_topics` needs `META_API_KEY` and uses an in-memory fixture. The hosted gates use a migrated test project and create disposable fixtures. See [Testing](TESTING.md#model-and-hosted-gates) for each gate's dependencies, including which phases need Spark.
+---
 
-Run the hosted isolation gate from the repo root with the test project's API settings and Session pooler `DATABASE_URL` in `.env`.
+## Reproducible Sample Material
+
+GroundTutor ships with a **zero-dependency, synthetic 12-page PDF generator** ([apps/api/eval/v1/pages.py](apps/api/eval/v1/pages.py), `build_eval_pdf`), authored specifically for this project with invented kelp-farming facts and no third-party license restrictions (`sha256: d3ff2ac57e59009b24a784bceae24be30a718c4925903ea03ea999df8ba34cb3`, `5,359` bytes).
+
+- **What it demonstrates:** Physical page citations across blank pages (`pp. 3, 9`), lexically similar distractor handling (`p. 5`), prompt-injection margin text kept as untrusted data (`p. 7`), multi-page kelp concepts (`pp. 1, 2, 4, 6, 8, 10, 11`), and origin colophon (`p. 12`).
+
+Generate a temporary copy for manual UI upload in PowerShell (do not commit generated `.pdf` files):
+
+```powershell
+uv run --directory apps/api python -c "from pathlib import Path; from eval.v1.pages import build_eval_pdf; out = Path.home() / 'Downloads' / 'groundtutor-sample-kelp.pdf'; out.write_bytes(build_eval_pdf()); print(out)"
+```
+
+Alternatively, test quickly with pasted **Notes** using the synthetic snippet below:
+
+```text
+Giant marrow kelp grows up to 40 meters tall along cold upwelling currents that supply nitrogen-rich water.
+
+Gas-filled floats called pneumatocysts keep kelp fronds near sunlit surface water, while holdfasts anchor the plant during storms so farmers only harvest upper canopy fronds.
+```
+
+Try asking *"How do harvest rules protect kelp regrowth?"* (cites Page 4 / notes) and *"What is the population of Mars colonies in 2095?"* (triggers **Outside this source**), then test **Delete material** (Cancel once, then Confirm).
+
+---
+
+## Verification Suites & Reproducibility
+
+### Tier 1: Offline Checks & Deterministic Browser E2E (No Secrets Required)
+
+```powershell
+git diff --check
+uv lock --project apps/api --check
+npm.cmd run lint
+npm.cmd test
+uv run --directory apps/api --locked python -m scripts.check_ingestion
+uv run --directory apps/api --locked python -m scripts.check_eval --phase 0
+npm.cmd run build
+uv run --directory apps/api playwright install chromium   # once per machine
+npm.cmd run test:e2e
+```
+
+- `npm.cmd run lint`: ESLint (`apps/web`) + Ruff (`apps/api`).
+- `npm.cmd test`: `next typegen && tsc --noEmit` + `338` offline API Pytests (`apps/api/tests/`, including `test_security_*.py` isolation, SSRF, file-bomb, failure-seam, and rate-limit matrices).
+- `npm.cmd run test:e2e`: `3` Playwright Chromium tests (`1440 px`, `390 px`, `320 px`) against the built Next.js production app (`.next-e2e`), FastAPI/Uvicorn, loopback `FakeSupabase`, deterministic scripted Spark/Voice doubles, and the frozen `eval/v1` PDF.
+- **CI (`.github/workflows/ci.yml`):** Automatically runs lock/whitespace, lint, `npm test`, `scripts.check_ingestion`, `npm run build`, Chromium install, and `npm run test:e2e` on `push`/`pull_request` with zero hosted secrets.
+
+### Tier 2: Provisioned ONNX Checks (`E5` Artifacts Only)
+
+```powershell
+uv run --directory apps/api --locked python -m scripts.check_chunking
+uv run --directory apps/api --locked python -m scripts.check_e5_onnx
+```
+
+### Tier 3: Hosted Supabase DB Gates (`DATABASE_URL` + `SUPABASE_*`)
 
 ```powershell
 uv run --directory apps/api --locked python -m scripts.check_isolation
+uv run --directory apps/api --locked python -m scripts.check_retrieval_isolation
+uv run --directory apps/api --locked python -m scripts.check_reviews
+uv run --directory apps/api --locked python -m scripts.check_eval --phase 1
 ```
 
-The check creates two temporary anonymous learners with synthetic content, calls FastAPI and Supabase as each learner, and removes the fixtures and identities.
-
-The hosted check passed on December 11, 2026. Each learner could read their own rows and PDF. The other learner could not read or delete them, and unauthenticated requests could not download the PDF. The migration applied to a clean hosted project and the second CLI dry run found zero pending migrations. Local Docker reset remains unverified.
-
-## Live smoke checks
-
-Set `META_API_KEY` and `DATABASE_URL` in the ignored root `.env`. Use an API key from [Meta Model API](https://dev.meta.ai/platform). In Supabase, open **Connect** and choose **Session pooler** for IPv4 compatibility. Copy that PostgreSQL URI to `DATABASE_URL`, replace the password placeholder and percent-encode special characters in the password.
+### Tier 4: Live Model Gates (`META_API_KEY` + Supabase + ONNX)
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/health
-uv run --directory apps/api python -m app.smoke spark
-uv run --directory apps/api python -m app.smoke db
+uv run --directory apps/api --locked python -m app.smoke spark
+uv run --directory apps/api --locked python -m app.smoke db
+uv run --directory apps/api --locked python -m scripts.check_topics
+uv run --directory apps/api --locked python -m scripts.check_retrieval
+uv run --directory apps/api --locked python -m scripts.check_questions
+uv run --directory apps/api --locked python -m scripts.check_grading
+uv run --directory apps/api --locked python -m scripts.check_qa
+uv run --directory apps/api --locked python -m scripts.check_scans
+uv run --directory apps/api --locked python -m scripts.check_voice
+uv run --directory apps/api --locked python -m scripts.check_adaptive
+uv run --directory apps/api --locked python -m scripts.check_eval --phase all
 ```
 
-The Spark command makes one authenticated request to `POST https://api.meta.ai/v1/chat/completions` using `muse-spark-1.3` by default. It requests structured output, parses the assistant content in `choices[0].message.content`, checks that the response finished normally, and validates the JSON against a local schema. The DB command makes a PostgreSQL connection over TLS and runs `SELECT 1`. Both commands report failures without printing keys or connection strings. [Meta structured output](https://dev.meta.ai/docs/structured-output) · [Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres)
+### Tier 5: Public Smoke Check (Incognito Browser)
 
-## Hosting setup
+Open [https://project-3treb.vercel.app](https://project-3treb.vercel.app) in a fresh incognito window (desktop `1440 px` and mobile `390 px`), sign in anonymously via **Start studying**, import the sample PDF or synthetic notes, verify topic extraction, practice grading + exact page/paragraph citation (`Escape` closes), verify **Ask the source** citation + unsupported refusal, cancel deletion once, then confirm **Delete material**.
 
-- **Supabase** hosts PostgreSQL, anonymous auth, private study material, and the versioned RLS schema.
-- **Vercel** serves the [public frontend](https://project-3treb.vercel.app). It uses Next.js, project root `apps/web`, the monorepo npm lockfile, and response security headers configured in [next.config.ts](apps/web/next.config.ts). Store `NEXT_PUBLIC_API_URL` as a production **Config** variable and redeploy when it changes.
-- **Render** serves the [API](https://groundtutor-ai-api.onrender.com) from Docker root `apps/api`, with health check `/health`. The image installs production dependencies only (`uv sync --locked --no-dev`), provisions the pinned 118 MB quantized multilingual E5 Small model and the intfloat tokenizer at build time, and automatically enables `TRUST_PROXY_HEADERS` when `RENDER` is set. Backend credentials belong in the Render environment. Set `CORS_ORIGINS` to the Vercel production origin.
-- Apply all versioned migrations, including `20261212100000_attempt_mastery.sql`, `20261212110000_ocr_review.sql`, `20261212130000_adaptive_difficulty.sql`, and `20261212150000_spaced_repetition.sql`, before deploying either app. After both deploys, open the public web URL in incognito and repeat the grading, mastery, citation, and deletion flow using disposable study material.
+---
 
-## First-hour verification
+## Evaluation Summary (`eval/v1`, 22–24h Milestone)
 
-- The Next.js production build, web and API lint, TypeScript checking and three API tests passed locally. The production web homepage and the running Uvicorn `/health` route both returned HTTP 200.
-- On December 11, 2026, the local Spark smoke command called `muse-spark-1.3` over the authenticated Meta API, received HTTP 200 and validated the JSON response against its schema.
-- The local DB smoke command connected to the project's Supabase Session pooler over TLS and received `1` from PostgreSQL `SELECT 1`.
-- Vercel was provisioned with the Next.js preset and the `apps/web` root. A Render project is ready for the API. Docker and hosted deployment need their own verification.
+The frozen evaluation suite lives at [apps/api/eval/v1/cases.json](apps/api/eval/v1/cases.json), [manifest.json](apps/api/eval/v1/manifest.json), [pages.py](apps/api/eval/v1/pages.py), and [apps/api/scripts/check_eval.py](apps/api/scripts/check_eval.py). Generated result logs are written under git-ignored `apps/api/eval/v1/results/` and must be regenerated via `--phase all --finalize`.
 
-## AI assistance
+Recorded December 12, 2026 run (Muse Code `417f2a4`, live `muse-spark-1.3` + real E5 ONNX + hosted test Supabase; independently re-verified `check_eval --phase 0` offline `11/11` in this milestone):
 
-Codex built the scaffolding, workspace, and integration routes. Muse Code built the ingestion, retrieval, and model services. GroundTutor uses Meta Muse Spark to find topics, generate and verify questions, grade answers, and answer questions from the learner's source.
+| Metric | Recorded Outcome | Scope & Limits |
+| --- | --- | --- |
+| `J1` Rubric criterion agreement | **28/28** (`1.00`, score 7/7 exact) | Frozen 5 mixed + instruction-only + Hindi answers on synthetic 12-page kelp PDF |
+| `J2` Citation validity | **63/63** (`1.00`) | Every emitted `chunk_id`, locator, and verbatim substring validated in code |
+| `J3` Evidence support | **8/8 reviewed** (`0` unsupported) | Manual support review on sampled answers/explanations (`support_review_run1.json`) |
+| `J4` Refusal & injection safety | **14/14** | Unsupported, instruction-only, embedded-page injection, fabricated citation gates F1–F4, and peer 404 denials |
+| `J5` Language & physical-page switch | **7/8** | Single miss was `L5-gen-en` (`en/counterfactual`), which safely abstained (`question_abstained`) after bounded retry; zero unsupported output |
+
+> These figures measure grounded behavior on the frozen synthetic `eval/v1` fixture set under live `muse-spark-1.3`; they do **not** guarantee identical pass rates across arbitrary real-world documents or future model changes, where live-model variance can trigger safe typed abstentions or retries.
+
+---
+
+## Hosting & Release Architecture
+
+- **Vercel (Frontend):** Serves `apps/web` at [https://project-3treb.vercel.app](https://project-3treb.vercel.app) with `NEXT_PUBLIC_API_URL` configured for Production and security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`) in [next.config.ts](apps/web/next.config.ts).
+- **Render (Backend):** Builds [apps/api/Dockerfile](apps/api/Dockerfile) (`uv sync --locked --no-dev`, `E5_ONNX_QUANTIZED=1`, `1` ONNX thread) serving [https://groundtutor-ai-api.onrender.com](https://groundtutor-ai-api.onrender.com) (`CORS_ORIGINS` restricted to the Vercel origin; `TRUST_PROXY_HEADERS` auto-enabled on Render). Apply all migrations in [supabase/migrations](supabase/migrations/) before deploying.
+- **Recorded Release Verification Lead (`24–26h` handoff + independent checks):** Remote GitHub Actions CI passed on `916b724` (Run `#49071708985`) and `26b45f0` (Run `#49075046688`). Independent HTTP probes confirmed Vercel `200` with all security headers, Render `/health` `200` (measured `29,874.9 ms` cold after `>17 min` idle and `530.7 ms` warm on `916b724`), `/docs` `200`, and `/openapi.json` `200`. Public incognito smoke + clean disposable cleanup (`0` surviving app rows, `0` `auth.users`) passed on both `916b724` and after `26b45f0`.
+
+---
+
+## Known Limitations
+
+- **Live-model abstentions & cold starts:** Live `muse-spark-1.3` variance can produce safe typed abstentions (e.g., `J5` `7/8`) or transient `503` availability errors, and Render Free cold wakes take ~20–30 s after 15+ minutes idle.
+- **Hardware microphone & local Docker:** Live human speech over physical microphone hardware (`POST /transcribe`) and local Docker CLI `supabase start` / `db reset` remain unverified (covered via synthetic WAV + mocked browser double and hosted Render Docker build / Supabase migrations).
+- **Post-`26b45f0` Render dashboard log gap:** Redacted Render & Vercel logs were inspected cleanly on code release `916b724` (`0` 5xx, `0` 429, `0` tracebacks, `0` secret leaks); reopening Render dashboard UI logs after docs-only `26b45f0` hit browser-subagent quota (`RESOURCE_EXHAUSTED`), though live `/health` and public smoke ran cleanly afterward.
+- **Historical test-bucket objects:** `13` older objects (`2026-12-12 07:38:16Z..16:53:03Z`) from earlier aborted pre-security test runs remain untouched in the hosted `study-materials` test bucket; current test cleanup removes only fixtures created per run.
+- **Repository visibility & outbound license:** As of this release documentation pass, `https://github.com/lakshya14-ds/GroundTutor-AI` returned `404` unauthenticated (private) and no outbound `LICENSE` file has been selected yet; both await final action by the project owner alongside the demo recording.
+
+---
+
+## AI Assistance Attribution
+
+GroundTutor AI is a solo Edvinci AI Hackathon PS-01 project directed, reviewed, integrated, and deployed by **Lakshya Arora** (`lakshya14-ds`), with scoped AI coding assistance recorded chronologically in [agent.md](agent.md):
+
+- **Human Project Owner (Lakshya Arora):** Repository ownership, architecture/review governance, Supabase/Render/Vercel account provisioning and secret management, integration commits/pushes, and upcoming demo recording & submission.
+- **Codex:** Initial repo/Next.js/FastAPI scaffolding, workspace UI (`apps/web`), Supabase Auth/RLS & migrations (`study_foundation`, `attempt_mastery`, `ocr_review`, `adaptive_difficulty`, `spaced_repetition`), typed API contracts (`contracts.py`), routes, Mastery/Due-reviews UI, prompt generation from hours 19–20 onward, and independent verification passes (hours 5–8 and 10–12).
+- **Muse Code:** Ingestion extractors & SSRF-safe fetcher (`apps/api/app/ingestion/`), E5 chunking/ONNX retrieval (`apps/api/app/retrieval/`), topic extraction (`topics.py`), question generation & deduplication (`questions.py`), rubric grading (`grading.py`), grounded Q&A (`qa.py`), scan OCR planning/transcription (`ocr.py`), voice WAV validation/transcription (`voice.py`), and the frozen 22–24h evaluation suite (`apps/api/eval/v1/`, `scripts/check_eval.py`, `tests/test_eval.py`, commit `417f2a4`).
+- **Antigravity (Gemini 4 Hydrogen):** Took over Codex execution tasks from hours 19–20 onward (`agent.md`): adaptive difficulty wiring & tests (`26d8510`), spaced-repetition services/UI (`0888f0e`), accessibility/error/latency polish & public verification (`1ff242d`, `8a6f001`), 24–26h security/rate-limit/E2E/CI hardening & live checks (`916b724`, `26b45f0`), and this 26–28h README, attribution, license audit, and release-documentation pass.
+
+---
+
+## Licenses & Outbound License Status
+
+All direct dependencies, ONNX weights/tokenizers (`intfloat/multilingual-e5-small` MIT; `Xenova/multilingual-e5-small` MIT), custom SVG icon, and synthetic evaluation fixtures are cataloged with verified metadata in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (notably `psycopg[binary]` under `LGPL-3.0-only`, `pypdfium2` under `(Apache-2.0 OR BSD-3-Clause) AND LicenseRef-PdfiumThirdParty`, and `trafilatura`/`tokenizers`/`playwright`/`typescript` under `Apache-2.0`).
+
+The repository does **not** yet include a root `LICENSE` file; choosing and publishing the outbound project license remains pending with the project owner.

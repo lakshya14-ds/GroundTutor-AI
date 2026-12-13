@@ -18,7 +18,7 @@ npm run test:e2e
 
 ## Model and hosted gates
 
-Run a script with `uv run --directory apps/api --locked python -m scripts.<name>`. Use a disposable test environment for fixture writes and apply the migrations before running hosted gates. See the [README](README.md#retrieval-and-topics) for credential and model provisioning.
+Run a script with `uv run --directory apps/api --locked python -m scripts.<name>`. Use a disposable test environment for fixture writes and apply the migrations before running hosted gates. See the [README](README.md#models-inference-locations--prerequisites) for credential and model provisioning.
 
 | Script | Dependencies | Check |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ Run a script with `uv run --directory apps/api --locked python -m scripts.<name>
 | `check_reviews` | Test Supabase with anonymous auth, publishable key, and database connection | Clock-controlled initial `T+1d` schedule on weakness, 1/3/7/7-day cadence and `< 60` reset through PostgreSQL triggers, exact `0`/`59`/`60`/`null` boundaries, ordinary practice preservation, historical backfill idempotency, replay rejection and concurrent race mutex, two-learner/two-document isolation, and deletion cleanup. |
 | `check_eval` | Phase 0: none. Phase 1: test Supabase + database. Phases 2–3: plus Spark key and real E5 | Fixed v1 grounding evaluation: frozen labeled answers, unseen 12-page PDF, EN→HI→EN switch, refusals, injection, fabricated citations; per-case records plus `J1`–`J5` metric finalization. |
 
-Run the Spark and database smoke commands in the [README](README.md#live-smoke-checks) for dependency connectivity. Report skipped phases and live model variability explicitly. A fixture pass or healthy API does not establish that the deployed learner journey works.
+Run the Spark and database smoke commands in the [README](README.md#tier-4-live-model-gates-meta_api_key--supabase--onnx) for dependency connectivity. Report skipped phases and live model variability explicitly. A fixture pass or healthy API does not establish that the deployed learner journey works.
 
 ## Browser and release checks
 
@@ -48,4 +48,4 @@ Run the Spark and database smoke commands in the [README](README.md#live-smoke-c
 6. Verify weakness after two scores below 60, null-score exclusion, adaptive difficulty transitions (`Medium` → `Hard` after two scores ≥ 80, `Medium` → `Easy` after two < 60, reload persistence, and source-switch isolation), **Due reviews** states (empty queue, `Overdue` vs `Due today` local-calendar labels, read-only upcoming items, source switch from `Start review`, graded completion showing next local due date and dropping count badge, return to ordinary practice, and keyboard operation), dashboard ordering, and targeted practice. Cancel deletion once, then confirm it for a disposable source. Verify removal of the source, stored PDF, mastery, reviews, and other derived rows. Use a separate learner for isolation.
 7. For public release, repeat the flow in incognito through the deployed URL. Check hosting configuration and record the exact environment.
 
-Record commands, environment, outcomes, failures, skips, and outstanding checks in [agent.md](agent.md) each iteration. See [Latest verification in agent.md](agent.md#latest-verification) for December 12–13 results across hours 21–22 (polish & deployment), hours 22–24 (`eval/v1`), and hours 24–26 (security & regression CI, offline `338` API Pytests, `3` Playwright E2E viewports, hosted RLS/DB gates, and public smoke verification).
+Record commands, environment, outcomes, failures, skips, and outstanding checks in [agent.md](agent.md) each iteration. See [Latest verification in agent.md](agent.md#latest-verification) for December 12–13 results across hours 21–22 (polish & deployment), hours 22–24 (`eval/v1`), hours 24–26 (security & regression CI, offline `338` API Pytests, `3` Playwright E2E viewports, hosted RLS/DB gates, and public smoke verification), and hours 26–28 (documentation, notices, secret/link audit, and release checks).

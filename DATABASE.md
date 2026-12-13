@@ -1,6 +1,6 @@
 # GroundTutor AI database
 
-Supabase provides PostgreSQL 17, Auth, and Storage. The versioned [migrations](supabase/migrations/) define the schema and privileges. Follow the [README](README.md#supabase-foundation) for local setup and hosted application.
+Supabase provides PostgreSQL 17, Auth, and Storage. The versioned [migrations](supabase/migrations/) define the schema and privileges. Follow the [README](README.md#2-apply-supabase-migrations--enable-anonymous-auth) for local setup and hosted application.
 
 ## Relations
 
