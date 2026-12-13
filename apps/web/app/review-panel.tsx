@@ -101,7 +101,7 @@ function ReviewPageCard({ api, learnerId, document, page, onReconnect }: {
   const busy = decide.isPending || retry.isPending;
   const decided = page.status === "confirmed" || page.status === "skipped";
   return (
-    <article aria-labelledby={`review-page-${page.page_number}`} className="flex flex-col gap-4 rounded-xl border bg-card p-3 sm:p-4">
+    <article aria-labelledby={`review-page-${page.page_number}`} className="animate-enter flex flex-col gap-4 rounded-xl border border-border bg-card p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 id={`review-page-${page.page_number}`} className="text-base font-semibold">Page {page.page_number}</h3>
         <Badge variant={decided ? "default" : "secondary"}>{pageStates[page.status]}</Badge>

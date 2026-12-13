@@ -7,7 +7,7 @@ export default function Home() {
       <header className="workspace-header">
         <div className="workspace-header-inner">
           <span className="brand-icon" aria-hidden="true">G</span>
-          <span>GroundTutor</span>
+          <span className="brand-word">GroundTutor</span>
           <span className="header-divider" aria-hidden="true" />
           <span className="text-sm font-normal text-muted-foreground">Study workspace</span>
         </div>

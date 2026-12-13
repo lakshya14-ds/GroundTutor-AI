@@ -59,6 +59,7 @@ Verified from `node_modules/*/package.json`:
 | `@tanstack/react-query` | `5.108.7` | MIT |
 | `class-variance-authority` | `0.7.1` | Apache-2.0 |
 | `clsx` | `2.1.1` | MIT |
+| `@fontsource-variable/fraunces`, `@fontsource-variable/instrument-sans` | `5.3.2` / `5.3.1` | OFL-1.1 (bundled display + interface variable fonts, no build-time fetch) |
 | `next` | `16.5.1` | MIT |
 | `radix-ui` | `1.8.4` | MIT |
 | `react`, `react-dom` | `19.3.1` | MIT |

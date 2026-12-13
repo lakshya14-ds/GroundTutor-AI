@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -321,7 +321,9 @@ function Practice({
       }}>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">Difficulty: {difficulties[activeQuestion.difficulty]}</Badge>
-          {activeQuestion.mode === "review" && <Badge variant="default">Due review</Badge>}
+          {activeQuestion.mode === "review" && (
+            <Badge variant="default" className="border-transparent bg-accent text-accent-foreground">Due review</Badge>
+          )}
           <span className="text-xs text-muted-foreground">{kinds[activeQuestion.kind]}</span>
         </div>
         <p className="question-prompt" lang={activeQuestion.language}>{activeQuestion.prompt}</p>
@@ -388,10 +390,12 @@ function Practice({
         </div>
       )}
       {attempt.isPending && <p role="status">Checking your answer and verifying the evidence…</p>}
-      {feedback && <Card className="feedback-card" aria-live="polite">
+      {feedback && <Card className="feedback-card animate-enter" aria-live="polite">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle role="heading" aria-level={3}>Feedback</CardTitle>
-          <span className="score">{feedback.score === null ? "Ungraded" : `${feedback.score} / 100`}</span>
+          <span className={feedback.score === null ? "score score-ungraded" : "score"}>
+            {feedback.score === null ? "Ungraded" : `${feedback.score} / 100`}
+          </span>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="readable-text" lang={language}>{feedback.feedback}</p>
@@ -469,7 +473,7 @@ function Ask({
       {ask.data?.status === "outside_source" && <Alert role="status">
         <AlertTitle>Outside this source</AlertTitle><AlertDescription lang={language}>{ask.data.answer}</AlertDescription>
       </Alert>}
-      {ask.data?.status === "answered" && <Card className="feedback-card" aria-live="polite">
+      {ask.data?.status === "answered" && <Card className="feedback-card animate-enter" aria-live="polite">
         <CardHeader><CardTitle role="heading" aria-level={3}>Source-grounded answer</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="readable-text" lang={language}>{ask.data.answer}</p>
@@ -490,12 +494,18 @@ function EvidenceList({ evidence, open }: { evidence: Evidence[]; open: (item: E
     <section aria-label="Original source evidence">
       <h4 className="mb-2 text-sm font-semibold">Original source evidence</h4>
       <ul className="flex flex-col gap-2">
-        {evidence.map((item) => <li key={`${item.chunk_id}:${item.quote}`} className="citation">
-          <Button variant="link" size="sm" className="min-h-9 self-start px-0 py-1" onClick={() => open(item)}>
-            {locator(item)} <span aria-hidden="true">↗</span>
-          </Button>
-          <blockquote className="readable-text">{item.quote}</blockquote>
-        </li>)}
+        {evidence.map((item, index) => (
+          <li
+            key={`${item.chunk_id}:${item.quote}`}
+            className="citation animate-enter"
+            style={{ "--enter-delay": `${Math.min(index, 5) * 50}ms` } as CSSProperties}
+          >
+            <button type="button" className="citation-locator" onClick={() => open(item)}>
+              {locator(item)} <span aria-hidden="true">↗</span>
+            </button>
+            <blockquote className="readable-text">{item.quote}</blockquote>
+          </li>
+        ))}
       </ul>
     </section>
   );
@@ -552,7 +562,7 @@ function SourceViewer({
   const position = passage?.indexOf(citation.quote) ?? -1;
   const sourceQuery = citation.page_number !== null ? pdf : chunk;
   return (
-    <section ref={viewerRef} className="source-viewer" aria-labelledby="source-location">
+    <section ref={viewerRef} className="source-viewer animate-enter" aria-labelledby="source-location">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 ref={heading} tabIndex={-1} id="source-location">Source · {locator(citation)}</h3>
         <Button variant="outline" size="sm" className="min-h-9" onClick={close}>Close source</Button>

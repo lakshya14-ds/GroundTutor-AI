@@ -280,7 +280,10 @@ export default function VoiceRecorder({ api, documentId, language, currentAnswer
       )}
       {phase === "recording" && (
         <>
-          <p role="status">Recording {formatElapsed(elapsed)} / 2:00…</p>
+          <p role="status" className="flex items-center gap-2">
+            <span className="live-dot" aria-hidden="true" />
+            <span>Recording <span className="font-mono tabular-nums">{formatElapsed(elapsed)} / 2:00</span>…</span>
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" onClick={() => finish(false)}>Stop and transcribe</Button>
             <Button type="button" variant="outline" size="sm" onClick={cancel}>Cancel</Button>

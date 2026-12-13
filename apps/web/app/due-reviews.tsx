@@ -67,7 +67,7 @@ export default function DueReviews({
   const upcomingRows = (allFromSummary ?? []).filter((row) => !row.is_due);
 
   return (
-    <Card>
+    <Card className="animate-enter">
       <CardHeader className="flex flex-col items-start justify-between gap-3 sm:flex-row">
         <div className="min-w-0">
           <CardTitle role="heading" aria-level={2}>Due reviews</CardTitle>
@@ -112,15 +112,14 @@ export default function DueReviews({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium wrap-anywhere">{row.topic_title}</span>
-                      <Badge variant={overdue ? "secondary" : "default"}>
+                      <Badge variant="default" className="border-transparent bg-accent text-accent-foreground">
                         {overdue ? "Overdue" : "Due today"}
                       </Badge>
                       <Badge variant="outline">{difficulties[row.difficulty]}</Badge>
                       <Badge variant="outline">{row.interval_days}-day step</Badge>
                     </div>
-                    <p className="text-sm text-muted-foreground wrap-anywhere">
-                      {row.document_title} · Due {formatLocalDateTime(row.due_at)}
-                    </p>
+                    <p className="text-sm text-muted-foreground wrap-anywhere">{row.document_title}</p>
+                    <p className="text-xs text-muted-foreground">Due {formatLocalDateTime(row.due_at)}</p>
                   </div>
                   <Button
                     size="sm"
@@ -170,9 +169,8 @@ export default function DueReviews({
                       <Badge variant="outline">{difficulties[row.difficulty]}</Badge>
                       <Badge variant="outline">{row.interval_days}-day step</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground wrap-anywhere">
-                      {row.document_title} · Scheduled for {formatLocalDateTime(row.due_at)}
-                    </p>
+                    <p className="text-xs text-muted-foreground wrap-anywhere">{row.document_title}</p>
+                    <p className="text-xs text-muted-foreground">Scheduled for {formatLocalDateTime(row.due_at)}</p>
                   </div>
                 </li>
               ))}

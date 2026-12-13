@@ -2,7 +2,7 @@
 
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,7 @@ function Connect() {
   const config = useQuery({ queryKey: ["auth-config"], queryFn: ({ signal }) => authConfig(signal), staleTime: Infinity });
   if (config.data) return <StudyAccess config={config.data} />;
   return (
-    <main id="main-content" tabIndex={-1} className="welcome">
+    <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-[60dvh] w-full max-w-xl flex-col items-start justify-center gap-4 px-4 outline-none sm:px-8">
       {config.isPending ? <p role="status">Connecting to your workspace…</p> :
         <><ErrorNotice error={config.error} /><Button onClick={() => config.refetch()}>Reconnect</Button></>}
     </main>
@@ -79,17 +79,49 @@ function StudyAccess({ config }: { config: AuthConfig }) {
 
   if (session) return <Library key={session.user.id} auth={auth} learnerId={session.user.id} />;
   return (
-    <main id="main-content" tabIndex={-1} className="welcome">
-      <span className="brand-icon brand-icon-large" aria-hidden="true">G</span>
-      <h1>Study from your own material</h1>
-      <p className="max-w-md text-muted-foreground">
-        Add a PDF, a handwritten photo, paste your notes, or import a web page. Practice in English or Hindi and open the exact source behind your feedback.
-      </p>
-      <Button size="lg" disabled={session === undefined || start.isPending} onClick={() => start.mutate()}>
-        {session === undefined ? "Connecting…" : start.isPending ? "Starting…" : "Start studying"}
-      </Button>
-      <ErrorNotice error={start.error} />
-    </main>
+    <>
+      <main id="main-content" tabIndex={-1} className="landing">
+        <div className="landing-copy animate-enter">
+          <span className="brand-icon brand-icon-large" aria-hidden="true">G</span>
+          <h1>Study from your own material</h1>
+          <p className="landing-sub">
+            Add a PDF, a handwritten photo, paste your notes, or import a web page. Practice in English or Hindi and open the exact source behind your feedback.
+          </p>
+          <Button size="lg" className="min-h-11" disabled={session === undefined || start.isPending} onClick={() => start.mutate()}>
+            {session === undefined ? "Connecting…" : start.isPending ? "Starting…" : "Start studying"}
+          </Button>
+          <ErrorNotice error={start.error} />
+        </div>
+        <div className="landing-preview animate-enter" style={{ "--enter-delay": "90ms" } as CSSProperties} aria-hidden="true">
+          <div className="preview-card">
+            <p className="preview-kind">Cause and effect</p>
+            <p className="preview-prompt">Why do plants release oxygen during photosynthesis?</p>
+            <p className="preview-answer">Light reactions split water in the thylakoid membranes, releasing oxygen as a byproduct…</p>
+            <div className="preview-row">
+              <span className="preview-score">92 / 100</span>
+              <span className="citation-locator">Page 3 <span aria-hidden="true">↗</span></span>
+            </div>
+          </div>
+        </div>
+      </main>
+      <section className="landing-steps" aria-label="How studying works">
+        <div className="landing-step">
+          <span className="landing-step-num">01</span>
+          <h2>Add your material</h2>
+          <p>Import a PDF, a handwritten photo, pasted notes, or a public page</p>
+        </div>
+        <div className="landing-step">
+          <span className="landing-step-num">02</span>
+          <h2>Answer real questions</h2>
+          <p>Cause and effect, what-ifs, explanations, and error spotting in English or Hindi</p>
+        </div>
+        <div className="landing-step">
+          <span className="landing-step-num">03</span>
+          <h2>Open the evidence</h2>
+          <p>Every score links to the exact page or passage it came from</p>
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -304,16 +336,22 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
                 prepare.mutate(added.id);
               }} preparing={prepare.isPending} />}
             {visible.length > 0 && <ul className="source-list">
-              {visible.map((item) => <li key={item.id}>
-                <button type="button" className={cn("source-item", item.id === activeId && "source-item-active")}
-                  aria-current={item.id === activeId ? "true" : undefined} onClick={() => {
-                    setSelectedId(item.id);
-                    setPracticeTarget(undefined);
-                  }}>
-                  <span className="source-item-title">{item.title}</span>
-                  <span className="source-item-meta">{kinds[item.kind]} · {states[item.id === document?.id ? document.status : item.status]}</span>
-                </button>
-              </li>)}
+              {visible.map((item) => {
+                const status = states[item.id === document?.id ? document.status : item.status];
+                return (
+                  <li key={item.id}>
+                    <button type="button" className={cn("source-item", item.id === activeId && "source-item-active")}
+                      aria-current={item.id === activeId ? "true" : undefined} onClick={() => {
+                        setSelectedId(item.id);
+                        setPracticeTarget(undefined);
+                      }}>
+                      <span className="source-item-title">{item.title}</span>
+                      <span className="source-item-meta">{kinds[item.kind]}</span>
+                      <span className="source-item-status" data-ready={status === states.ready}>{status}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>}
             {(page > 0 || (documents.data?.length ?? 0) > pageSize) && <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
@@ -335,7 +373,7 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
             <CardHeader>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="secondary">{kinds[document.kind]}</Badge>
-                <span className="text-sm text-muted-foreground">{states[document.status]}</span>
+                <span className={cn("text-sm", document.status === "ready" ? "text-positive" : "text-muted-foreground")}>{states[document.status]}</span>
                 <div className="ml-auto"><DeleteMaterial key={document.id} api={api} document={document} onDeleted={removeFromLibrary} onReconnect={reconnect} /></div>
               </div>
               <CardTitle ref={studyHeadingRef} id="study-document-heading" tabIndex={-1} role="heading" aria-level={2} className="document-title outline-none">{document.title}</CardTitle>

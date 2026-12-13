@@ -30,8 +30,8 @@ export default function DeleteMaterial({ api, document, onDeleted, onReconnect }
     }}>
       <AlertDialog.Trigger asChild><Button variant="outline" size="sm">Delete material</Button></AlertDialog.Trigger>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-40 bg-black/45" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-xl border bg-card p-5 shadow-lg">
+        <AlertDialog.Overlay className="alert-dialog-overlay fixed inset-0 z-40 bg-black/60" />
+        <AlertDialog.Content className="alert-dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-xl border border-border bg-card p-5">
           <AlertDialog.Title className="text-lg font-semibold">Delete this material?</AlertDialog.Title>
           <AlertDialog.Description className="text-sm text-muted-foreground wrap-anywhere">
             Permanently delete “{document.title}” and its files, topics, questions, attempts, and mastery.
