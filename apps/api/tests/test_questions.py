@@ -432,3 +432,62 @@ def test_wrapped_pdf_whitespace_resolves_to_exact_verbatim_slice():
     assert issues == [] and question is not None
     assert question.criteria[0].evidence[0].quote == "Platform operators coordinate\nmulti-sided storage clusters"
     assert question.criteria[0].evidence[0].quote in wrapped.content
+
+
+def test_typographic_quotes_hyphen_wraps_and_ligatures_resolve_to_exact_slice():
+    pdf_chunk = QuestionContext(
+        chunk_id=CHUNK_A,
+        page_number=3,
+        paragraph_number=None,
+        content=(
+            "Operators\u2019 policies constrain cross-\npopulation generalization in \ufb01eld trials."
+        ),
+    )
+    criteria = [
+        criterion(
+            "c1",
+            "Policies constrain generalization",
+            50,
+            CHUNK_A,
+            "Operators' policies constrain cross-population generalization",
+        ),
+        criterion(
+            "c2",
+            "Applies in field trials",
+            50,
+            CHUNK_A,
+            "generalization in field trials.",
+        ),
+    ]
+    question, issues = validate_question_response(
+        json.loads(question_reply("How do operator policies affect field trials?", criteria)),
+        {CHUNK_A: pdf_chunk},
+        kind="causal",
+        language="en",
+    )
+    assert issues == [] and question is not None
+    assert question.criteria[0].evidence[0].quote == (
+        "Operators\u2019 policies constrain cross-\npopulation generalization"
+    )
+    assert question.criteria[1].evidence[0].quote == "generalization in \ufb01eld trials."
+
+    # Joined inline hyphen without a line break must remain non-verbatim
+    bad_criteria = [
+        criterion("c1", "Altered punctuation", 50, CHUNK_A, "crosspopulation generalization"),
+        criterion("c2", "Valid span", 50, CHUNK_A, "in field trials."),
+    ]
+    bad_q, bad_issues = validate_question_response(
+        json.loads(question_reply("Why do policies matter?", bad_criteria)),
+        {
+            CHUNK_A: QuestionContext(
+                chunk_id=CHUNK_A,
+                page_number=3,
+                paragraph_number=None,
+                content="cross-population generalization in field trials.",
+            )
+        },
+        kind="causal",
+        language="en",
+    )
+    assert bad_q is None
+    assert "quote is not verbatim" in bad_issues[0]

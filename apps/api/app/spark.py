@@ -21,18 +21,67 @@ SPARK_TIMEOUT_S = 60.0
 SPARK_MAX_COMPLETION_TOKENS = 4096
 
 
+_LIGATURES = (
+    ("ffi", "(?:ffi|\ufb03)"),
+    ("ffl", "(?:ffl|\ufb04)"),
+    ("ff", "(?:ff|\ufb00)"),
+    ("fi", "(?:fi|\ufb01)"),
+    ("fl", "(?:fl|\ufb02)"),
+    ("\ufb03", "(?:ffi|\ufb03)"),
+    ("\ufb04", "(?:ffl|\ufb04)"),
+    ("\ufb00", "(?:ff|\ufb00)"),
+    ("\ufb01", "(?:fi|\ufb01)"),
+    ("\ufb02", "(?:fl|\ufb02)"),
+)
+_SINGLE_QUOTE_CHARS = {"'", "\u2018", "\u2019", "\u02bc"}
+_DOUBLE_QUOTE_CHARS = {'"', "\u201c", "\u201d"}
+_DASH_CHARS = {"-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"}
+
+
+_INTRA_WORD_HYPHEN = r"(?:-[ \t]*\r?\n[ \t]*)?"
+
+
+def _quote_token_pattern(token: str) -> str:
+    parts: list[str] = []
+    idx = 0
+    while idx < len(token):
+        if parts and token[idx - 1].isalpha() and token[idx].isalpha():
+            parts.append(_INTRA_WORD_HYPHEN)
+        matched_lig = False
+        for seq, pat in _LIGATURES:
+            if token.startswith(seq, idx):
+                parts.append(pat)
+                idx += len(seq)
+                matched_lig = True
+                break
+        if matched_lig:
+            continue
+        ch = token[idx]
+        if ch in _SINGLE_QUOTE_CHARS:
+            parts.append("['\u2018\u2019\u02bc]")
+        elif ch in _DOUBLE_QUOTE_CHARS:
+            parts.append('["\u201c\u201d]')
+        elif ch in _DASH_CHARS:
+            parts.append(r"[-\u2010-\u2014\u2212]\s*")
+        else:
+            parts.append(re.escape(ch))
+        idx += 1
+    return "".join(parts)
+
+
 def verbatim_span_in_content(quote: str, content: str) -> str | None:
     """Return the exact contiguous slice in ``content`` matching ``quote``.
 
-    Allows PDF line-wrap differences (runs of whitespace such as ``\\n`` vs ``' '``)
-    while requiring every non-whitespace character to appear verbatim in order.
+    Allows PDF extraction differences—whitespace wraps (``\\n`` vs ``' '``),
+    end-of-line hyphenation (``-\\n``), curly/straight quotes, dashes, and
+    Latin ligatures—while requiring the canonical words in ``content`` verbatim.
     """
     if quote in content:
         return quote
     tokens = quote.split()
     if not tokens:
         return None
-    pattern = r"\s+".join(re.escape(token) for token in tokens)
+    pattern = r"(?:\s+|-\s*\r?\n\s*)".join(_quote_token_pattern(token) for token in tokens)
     match = re.search(pattern, content)
     if match is None:
         return None
