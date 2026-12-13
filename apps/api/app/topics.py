@@ -28,7 +28,7 @@ MAX_EVIDENCE_PER_TOPIC = 4
 MAX_TITLE_CHARS = 120
 MAX_QUOTE_CHARS = 500
 SPARK_TIMEOUT_S = 60.0
-SPARK_MAX_COMPLETION_TOKENS = 2048
+SPARK_MAX_COMPLETION_TOKENS = 4096
 
 _SYSTEM_PROMPT = (
     "You extract study topics from the learner's source material. Use only the "
@@ -161,9 +161,9 @@ def render_context(contexts: list[TopicContext]) -> str:
     for context in contexts:
         blocks.append(f"### chunk {context.chunk_id} ({context.locator})\n{context.content}")
     blocks.append(
-        "List up to 8 concise topics. Each topic has a short title and 1-4 "
-        "evidence items. Each evidence item names one chunk ID above and quotes "
-        "that chunk exactly, word for word."
+        "List up to 8 concise topics. Each topic has a short title and 1-2 "
+        "concise evidence items (up to 4 max). Each evidence item names one "
+        "chunk ID above and quotes a short verbatim span word for word."
     )
     return "\n\n".join(blocks)
 
@@ -239,7 +239,18 @@ def extract_topics(
         if attempt == 2:
             prompt += "\n\nPrevious output was rejected:\n- " + "\n- ".join(issues)
             prompt += "\nFix every issue and reply with JSON only."
-        raw = client.complete_topics(system=_SYSTEM_PROMPT, user=prompt)
+        try:
+            raw = client.complete_topics(system=_SYSTEM_PROMPT, user=prompt)
+        except RetrievalError as error:
+            if error.code != "topic_invalid" or attempt == 2:
+                raise
+            issues = [
+                (
+                    "previous reply was incomplete or cut off; extract fewer topics "
+                    "with 1 concise verbatim quote each"
+                )
+            ]
+            continue
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as error:

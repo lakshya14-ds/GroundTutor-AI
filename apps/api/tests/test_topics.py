@@ -167,3 +167,29 @@ def test_topic_input_bounds_validate():
         extract_topics([], client=FakeClient(valid_script()))
     with pytest.raises(ValueError):
         extract_topics(CONTEXTS, client=FakeClient(valid_script()), max_topics=99)
+
+
+def test_invalid_envelope_retries_once_and_recovers():
+    client = FakeClient(
+        [
+            RetrievalError("topic_invalid", "Topic extraction returned an unusable reply."),
+            *valid_script(),
+        ]
+    )
+    topics = extract_topics(CONTEXTS, client=client)
+    assert len(topics) == 2
+    assert len(client.prompts) == 2
+    assert "incomplete or cut off" in client.prompts[1]
+
+
+def test_repeated_invalid_envelope_propagates_topic_invalid():
+    client = FakeClient(
+        [
+            RetrievalError("topic_invalid", "Topic extraction returned an unusable reply."),
+            RetrievalError("topic_invalid", "Topic extraction returned an unusable reply."),
+        ]
+    )
+    with pytest.raises(RetrievalError) as error:
+        extract_topics(CONTEXTS, client=client)
+    assert error.value.code == "topic_invalid"
+    assert len(client.prompts) == 2
