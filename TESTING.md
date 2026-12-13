@@ -18,7 +18,7 @@ npm run test:e2e
 
 ## Model and hosted gates
 
-Run a script with `uv run --directory apps/api --locked python -m scripts.<name>`. Use a disposable test environment for fixture writes and apply the migrations before running hosted gates. See the [README](README.md#models-inference-locations--prerequisites) for credential and model provisioning.
+Run a script with `uv run --directory apps/api --locked python -m scripts.<name>`. Use a disposable test environment for fixture writes and apply the migrations before running hosted gates. See the [README](README.md#5-models-inference--external-services) for credential and model provisioning.
 
 | Script | Dependencies | Check |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ Run a script with `uv run --directory apps/api --locked python -m scripts.<name>
 | `check_reviews` | Test Supabase with anonymous auth, publishable key, and database connection | Clock-controlled initial `T+1d` schedule on weakness, 1/3/7/7-day cadence and `< 60` reset through PostgreSQL triggers, exact `0`/`59`/`60`/`null` boundaries, ordinary practice preservation, historical backfill idempotency, replay rejection and concurrent race mutex, two-learner/two-document isolation, and deletion cleanup. |
 | `check_eval` | Phase 0: none. Phase 1: test Supabase + database. Phases 2–3: plus Spark key and real E5 | Fixed v1 grounding evaluation: frozen labeled answers, unseen 12-page PDF, EN→HI→EN switch, refusals, injection, fabricated citations; per-case records plus `J1`–`J5` metric finalization. |
 
-Run the Spark and database smoke commands in the [README](README.md#tier-4-live-model-gates-meta_api_key--supabase--onnx) for dependency connectivity. Report skipped phases and live model variability explicitly. A fixture pass or healthy API does not establish that the deployed learner journey works.
+Run the Spark and database smoke commands in the [README](README.md#verification-tiers) for dependency connectivity. Report skipped phases and live model variability explicitly. A fixture pass or healthy API does not establish that the deployed learner journey works.
 
 ## Browser and release checks
 

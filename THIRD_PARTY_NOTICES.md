@@ -2,7 +2,7 @@
 
 ## Repository Outbound License Status
 
-**Pending project owner decision.** No `LICENSE` file has been added to this repository yet, and both workspace manifests (`package.json` and `apps/web/package.json`) are marked `"private": true`. Until the project owner (`lakshya14-ds`) selects and publishes an outbound license, no implicit grant is made beyond inspection/evaluation under the hackathon submission context.
+**Pending project owner decision.** No `LICENSE` file has been added to this repository yet, and both workspace manifests (`package.json` and `apps/web/package.json`) are marked `"private": true`. Until the project owner (`lakshya14-ds`) selects and publishes an outbound license, no implicit license grant is made beyond repository inspection and verification.
 
 ---
 
