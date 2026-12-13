@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from hashlib import sha256
 from pathlib import Path
 from typing import Protocol
@@ -30,6 +31,7 @@ from app.retrieval.e5_artifacts import (
 )
 from app.retrieval.errors import RetrievalError
 from app.retrieval.tokenizer import load_tokenizer as _load_tokenizer
+from app.retrieval.tokenizer import release_tokenizers, trim_heap
 
 E5_DIMS = 384
 E5_PASSAGE_PREFIX = "passage: "
@@ -92,6 +94,14 @@ class TestEncoder:
 
 
 _sessions: dict[str, ort.InferenceSession] = {}
+quantized_memory_lock = threading.RLock()
+
+
+def release_sessions() -> None:
+    """Release cached ONNX sessions and return freed native pages to the OS."""
+    if _sessions:
+        _sessions.clear()
+        trim_heap()
 
 
 def _load_session(model_path: Path) -> ort.InferenceSession:
@@ -101,9 +111,15 @@ def _load_session(model_path: Path) -> ort.InferenceSession:
         options = ort.SessionOptions()
         options.log_severity_level = 3
         if model_path.name == QUANTIZED_FILENAME:
+            # Never hold the 250 MB tokenizer alongside the ONNX graph on 512 MB hosts,
+            # and disable weight prepacking which otherwise duplicates quantized tensors.
+            release_tokenizers()
             options.intra_op_num_threads = 1
             options.inter_op_num_threads = 1
             options.enable_cpu_mem_arena = False
+            options.enable_mem_pattern = False
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+            options.add_session_config_entry("session.disable_prepacking", "1")
         try:
             session = ort.InferenceSession(
                 str(model_path), sess_options=options, providers=["CPUExecutionProvider"]
@@ -137,13 +153,14 @@ class E5OnnxEncoder:
         self.model_path = self.directory / model
         self.batch_size = batch_size
         self._session: ort.InferenceSession | None = None
-        self._tokenizer: Tokenizer | None = None
         self._pooled_in_graph: bool | None = None
+        self._low_memory = model == QUANTIZED_FILENAME
 
     @property
     def session(self) -> ort.InferenceSession:
-        """Load the ONNX session once per process."""
-        if self._session is None:
+        """Load the ONNX session once per process (or re-acquire after low-mem eviction)."""
+        key = str(self.model_path)
+        if self._session is None or key not in _sessions:
             session = _load_session(self.model_path)
             outputs = session.get_outputs()
             if len(outputs) != 1:
@@ -164,10 +181,8 @@ class E5OnnxEncoder:
 
     @property
     def tokenizer(self) -> Tokenizer:
-        """Load the pinned matching tokenizer once per process."""
-        if self._tokenizer is None:
-            self._tokenizer = _load_tokenizer(self.directory / "tokenizer.json")
-        return self._tokenizer
+        """Load the pinned matching tokenizer cleanly without retaining duplicate copies."""
+        return _load_tokenizer(self.directory / "tokenizer.json")
 
     def pooled_in_graph(self) -> bool:
         """Report whether the graph already includes pooling (it does not)."""
@@ -239,11 +254,27 @@ class E5OnnxEncoder:
     def _encode_all(self, texts: list[str], *, query: bool) -> list[list[float]]:
         if not texts:
             raise ValueError("at least one text is required")
-        prepared = [self._prepare(text, query=query) for text in texts]
-        vectors: list[list[float]] = []
-        for start in range(0, len(prepared), self.batch_size):
-            vectors.extend(self._run(prepared[start : start + self.batch_size]))
-        return vectors
+        if not self._low_memory:
+            prepared = [self._prepare(text, query=query) for text in texts]
+            vectors: list[list[float]] = []
+            for start in range(0, len(prepared), self.batch_size):
+                vectors.extend(self._run(prepared[start : start + self.batch_size]))
+            return vectors
+
+        with quantized_memory_lock:
+            # Release any resident ONNX session before loading the 250 MB tokenizer,
+            # tokenize everything first, then free the tokenizer before running ONNX.
+            self._session = None
+            release_sessions()
+            prepared = [self._prepare(text, query=query) for text in texts]
+            release_tokenizers()
+            vectors = []
+            for batch_index, start in enumerate(range(0, len(prepared), self.batch_size), 1):
+                vectors.extend(self._run(prepared[start : start + self.batch_size]))
+                if batch_index % 32 == 0:
+                    trim_heap()
+            trim_heap()
+            return vectors
 
     def embed_passages(self, texts: list[str]) -> list[list[float]]:
         """Embed stored passages with the ``passage: `` prefix, in order."""

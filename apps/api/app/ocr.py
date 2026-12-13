@@ -453,23 +453,32 @@ def render_page(data: bytes, page_number: int) -> PageImage:
         if longest <= 0:
             raise OcrError("scan_render_failed", "This page could not be rendered.")
         scale = min(2.0, RENDER_LONG_SIDE / longest)
+        bitmap = None
         try:
-            bitmap = page.render(scale=scale)
-        except Exception:  # noqa: BLE001 - render backends fail in arbitrary ways
-            raise OcrError("scan_render_failed", "This page could not be rendered.") from None
-        width, height = bitmap.width, bitmap.height
-        if width < 1 or height < 1:
-            raise OcrError("scan_render_failed", "This page could not be rendered.")
-        image = Image.frombytes("RGB", (width, height), bitmap.buffer, "raw", "RGB")
+            try:
+                bitmap = page.render(scale=scale)
+            except Exception:  # noqa: BLE001 - render backends fail in arbitrary ways
+                raise OcrError("scan_render_failed", "This page could not be rendered.") from None
+            width, height = bitmap.width, bitmap.height
+            if width < 1 or height < 1:
+                raise OcrError("scan_render_failed", "This page could not be rendered.")
+            image = Image.frombytes("RGB", (width, height), bitmap.buffer, "raw", "RGB")
+        finally:
+            if bitmap is not None:
+                bitmap.close()
+            page.close()
     finally:
         document.close()
-    buffer = BytesIO()
-    image.save(buffer, format="PNG")
-    encoded, media_type = buffer.getvalue(), "image/png"
-    if len(encoded) > RENDER_PNG_SOFT_CAP:
+    try:
         buffer = BytesIO()
-        image.save(buffer, format="JPEG", quality=85)
-        encoded, media_type = buffer.getvalue(), "image/jpeg"
+        image.save(buffer, format="PNG")
+        encoded, media_type = buffer.getvalue(), "image/png"
+        if len(encoded) > RENDER_PNG_SOFT_CAP:
+            buffer = BytesIO()
+            image.save(buffer, format="JPEG", quality=85)
+            encoded, media_type = buffer.getvalue(), "image/jpeg"
+    finally:
+        image.close()
     if len(encoded) > IMAGE_HARD_CAP:
         raise OcrError(
             "scan_too_large",

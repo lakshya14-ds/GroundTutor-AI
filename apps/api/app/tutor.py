@@ -24,10 +24,10 @@ from app.contracts import (
     Transcript,
 )
 from app.grading import GradingError, MetaSparkGradingClient
-from app.ingestion.models import IngestionError
+from app.ingestion.models import IngestionChunk, IngestionError, IngestionResult
 from app.ingestion.normalize import MAX_CHUNK_CHARS, split_long_unit
 from app.ingestion.pdf import MAX_PDF_TEXT_CHARS
-from app.ingestion.service import ingest_notes_text, ingest_pdf_bytes, ingest_url
+from app.ingestion.service import ingest_notes_text, ingest_url
 from app.ocr import (
     MAX_OCR_PAGES,
     MetaSparkOcrClient,
@@ -42,10 +42,15 @@ from app.ocr import (
 from app.qa import MetaSparkQAClient, QAError
 from app.questions import MetaSparkQuestionClient, QuestionError
 from app.retrieval.chunking import build_windows
-from app.retrieval.e5_artifacts import artifacts_dir, model_filename
-from app.retrieval.embeddings import E5OnnxEncoder
+from app.retrieval.e5_artifacts import (
+    QUANTIZED_FILENAME,
+    artifacts_dir,
+    model_filename,
+    verify_artifacts,
+)
+from app.retrieval.embeddings import E5OnnxEncoder, quantized_memory_lock
 from app.retrieval.errors import RetrievalError
-from app.retrieval.tokenizer import E5WindowTokenizer
+from app.retrieval.tokenizer import E5WindowTokenizer, trim_heap
 from app.reviews import ReviewError
 from app.smoke import DEFAULT_MODEL
 from app.topics import MetaSparkClient, TopicContext, extract_topics
@@ -79,9 +84,7 @@ def run[T](operation: Callable[..., T], *args, **kwargs) -> T:
 
 @cache
 def load_encoder() -> E5OnnxEncoder:
-    encoder = E5OnnxEncoder()
-    _ = encoder.session, encoder.tokenizer
-    return encoder
+    return E5OnnxEncoder()
 
 
 def get_encoder() -> E5OnnxEncoder:
@@ -95,11 +98,21 @@ def window_tokenizer() -> E5WindowTokenizer:
 
 
 def warm_encoder() -> None:
-    """Warm E5 ONNX weights in the background when present so first Q&A/import avoids cold load."""
+    """Verify E5 weights on startup and eagerly warm only full-precision weights.
+
+    In 512 MB quantized deployments, skip holding both the 250 MB tokenizer and
+    ONNX session warm at idle so incoming uploads retain full memory headroom.
+    """
     try:
         root = artifacts_dir()
-        if (root / model_filename()).is_file():
-            get_encoder()
+        filename = model_filename()
+        if not (root / filename).is_file():
+            return
+        if filename == QUANTIZED_FILENAME:
+            verify_artifacts(root)
+            return
+        encoder = get_encoder()
+        _ = encoder.session, encoder.tokenizer
     except (OSError, RetrievalError):
         # Leave cold load error reporting to the active request path when preparation/Q&A runs.
         return
@@ -188,7 +201,27 @@ def _prepare_pdf_source(
     plans = plan_pdf_pages(source)
     scan_pages = [plan.page_number for plan in plans if plan.kind == "scan"]
     if not scan_pages:
-        return ingest_pdf_bytes(source)
+        chunks: list[IngestionChunk] = []
+        total_chars = 0
+        for plan in plans:
+            if not plan.text:
+                continue
+            if total_chars + len(plan.text) > MAX_PDF_TEXT_CHARS:
+                raise IngestionError(
+                    "pdf_too_large",
+                    "This PDF holds too much text to process. Paste the relevant sections instead.",
+                )
+            total_chars += len(plan.text)
+            for piece in split_long_unit(plan.text, MAX_CHUNK_CHARS):
+                chunks.append(
+                    IngestionChunk(ordinal=len(chunks), content=piece, page_number=plan.page_number)
+                )
+        if not chunks:
+            raise IngestionError(
+                "pdf_no_text",
+                "No readable text was found in this PDF. Try a text-based PDF or paste the text instead.",
+            )
+        return IngestionResult(kind="pdf", chunks=tuple(chunks))
     if len(scan_pages) > MAX_OCR_PAGES:
         raise OcrError(
             "scan_too_many_pages",
@@ -255,11 +288,17 @@ def prepare_document(
             result = ingest_notes_text(source)
         else:
             result = asyncio.run(ingest_url(source))
+        source = ""
+        trim_heap()
         encoder = get_encoder()
-        windows = build_windows(list(result.chunks), tokenizer=window_tokenizer())
+        with quantized_memory_lock:
+            windows = build_windows(list(result.chunks), tokenizer=window_tokenizer())
+            del result
+            embeddings = encoder.embed_passages([w.content for w in windows])
         chunk_ids = indexing.index_document_chunks(
-            db, **scope, windows=windows, embeddings=encoder.embed_passages([w.content for w in windows])
+            db, **scope, windows=windows, embeddings=embeddings
         )
+        del embeddings
         # Spread the topic prompt across the source while bounding prompt size.
         count = min(24, len(windows))
         indices = [i * (len(windows) - 1) // max(1, count - 1) for i in range(count)]
