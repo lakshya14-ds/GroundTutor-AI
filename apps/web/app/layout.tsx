@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import "@fontsource-variable/fraunces/wght.css";
+import "@fontsource-variable/plus-jakarta-sans/wght.css";
 import "@fontsource-variable/instrument-sans/wght.css";
 import "./globals.css";
 

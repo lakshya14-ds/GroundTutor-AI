@@ -5,9 +5,22 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { BooksMark, HeroBooksIllustration } from "@/components/ui/books-brand";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  IconArrowRight,
+  IconBooks,
+  IconCalendarClock,
+  IconCamera,
+  IconChart,
+  IconCheckCircle,
+  IconFileText,
+  IconGlobe,
+  IconNote,
+  IconPlus,
+} from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -37,6 +50,22 @@ const states = {
   failed: "Needs attention", ready: "Ready",
 };
 const pageSize = 25;
+
+function SourceKindBadgeIcon({ kind, active }: { kind: SourceKind; active?: boolean }) {
+  const tone =
+    active
+      ? "bg-white text-accent border border-accent/20"
+      : kind === "pdf"
+        ? "bg-surface-sky text-sky-ink"
+        : kind === "url"
+          ? "bg-surface-mint text-positive"
+          : "bg-surface-lavender text-accent";
+  return (
+    <span className={cn("source-kind-chip", tone)} aria-hidden="true">
+      {kind === "pdf" ? <IconFileText /> : kind === "url" ? <IconGlobe /> : <IconNote />}
+    </span>
+  );
+}
 
 export default function TutorWorkspace() {
   const [queries] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
@@ -79,20 +108,31 @@ function StudyAccess({ config }: { config: AuthConfig }) {
 
   if (session) return <Library key={session.user.id} auth={auth} learnerId={session.user.id} />;
   return (
-    <>
-      <main id="main-content" tabIndex={-1} className="landing">
+    <main id="main-content" tabIndex={-1} className="landing-shell">
+      <section className="landing">
         <div className="landing-copy animate-enter">
-          <span className="brand-icon brand-icon-large" aria-hidden="true">G</span>
+          <BooksMark size="lg" />
           <h1>Study from your own material</h1>
           <p className="landing-sub">
             Add a PDF, a handwritten photo, paste your notes, or import a web page. Practice in English or Hindi and open the exact source behind your feedback.
           </p>
-          <Button size="lg" className="min-h-11" disabled={session === undefined || start.isPending} onClick={() => start.mutate()}>
-            {session === undefined ? "Connecting…" : start.isPending ? "Starting…" : "Start studying"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="lg" className="min-h-11 px-7" disabled={session === undefined || start.isPending} onClick={() => start.mutate()}>
+              {session === undefined ? "Connecting…" : start.isPending ? "Starting…" : "Start studying"}
+            </Button>
+            <span
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-lavender text-accent"
+              aria-hidden="true"
+            >
+              <IconArrowRight />
+            </span>
+          </div>
           <ErrorNotice error={start.error} />
         </div>
-        <div className="landing-preview animate-enter" style={{ "--enter-delay": "90ms" } as CSSProperties} aria-hidden="true">
+        <div className="landing-visual animate-enter" style={{ "--enter-delay": "80ms" } as CSSProperties} aria-hidden="true">
+          <div className="landing-illustration-wrap">
+            <HeroBooksIllustration />
+          </div>
           <div className="preview-card">
             <p className="preview-kind">Cause and effect</p>
             <p className="preview-prompt">Why do plants release oxygen during photosynthesis?</p>
@@ -103,25 +143,25 @@ function StudyAccess({ config }: { config: AuthConfig }) {
             </div>
           </div>
         </div>
-      </main>
+      </section>
       <section className="landing-steps" aria-label="How studying works">
-        <div className="landing-step">
-          <span className="landing-step-num">01</span>
+        <div className="landing-step animate-enter" style={{ "--enter-delay": "120ms" } as CSSProperties}>
+          <span className="landing-step-badge bg-surface-sky text-sky-ink">01</span>
           <h2>Add your material</h2>
           <p>Import a PDF, a handwritten photo, pasted notes, or a public page</p>
         </div>
-        <div className="landing-step">
-          <span className="landing-step-num">02</span>
+        <div className="landing-step animate-enter" style={{ "--enter-delay": "170ms" } as CSSProperties}>
+          <span className="landing-step-badge bg-surface-lavender text-accent">02</span>
           <h2>Answer real questions</h2>
           <p>Cause and effect, what-ifs, explanations, and error spotting in English or Hindi</p>
         </div>
-        <div className="landing-step">
-          <span className="landing-step-num">03</span>
+        <div className="landing-step animate-enter" style={{ "--enter-delay": "220ms" } as CSSProperties}>
+          <span className="landing-step-badge bg-surface-mint text-positive">03</span>
           <h2>Open the evidence</h2>
           <p>Every score links to the exact page or passage it came from</p>
         </div>
       </section>
-    </>
+    </main>
   );
 }
 
@@ -255,20 +295,29 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
           </select>
         </Field>
       </div>
-      <nav className="mb-5 flex flex-wrap gap-2" aria-label="Workspace view">
+      <nav className="mb-6 flex flex-wrap gap-2" aria-label="Workspace view">
         <Button variant={view === "study" ? "default" : "outline"} className="min-h-9" aria-pressed={view === "study"} onClick={() => setView("study")}>
-          Study desk
+          <IconBooks />
+          <span>Study desk</span>
         </Button>
         <Button variant={view === "reviews" ? "default" : "outline"} className="min-h-9" aria-pressed={view === "reviews"} onClick={() => setView("reviews")}>
+          <IconCalendarClock />
           <span>Due reviews</span>
           {dueCountLabel !== null && (
-            <Badge variant={view === "reviews" ? "secondary" : "outline"} className="ml-1.5">
+            <Badge
+              variant={view === "reviews" ? "secondary" : "outline"}
+              className={cn(
+                "ml-1",
+                dueCountLabel !== "0" && view !== "reviews" && "border-transparent bg-surface-apricot text-warning-ink",
+              )}
+            >
               {dueCountLabel}
             </Badge>
           )}
         </Button>
         <Button variant={view === "mastery" ? "default" : "outline"} className="min-h-9" aria-pressed={view === "mastery"} onClick={() => setView("mastery")}>
-          Mastery
+          <IconChart />
+          <span>Mastery</span>
         </Button>
       </nav>
       <p role="status" className="sr-only">{libraryMessage}</p>
@@ -317,7 +366,8 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle ref={libraryHeadingRef} id="library-heading" tabIndex={-1} role="heading" aria-level={2} className="outline-none">Your material</CardTitle>
             {visible.length > 0 && <Button variant="outline" size="sm" className="min-h-9" aria-expanded={showImport} onClick={() => setShowImport(!showImport)}>
-              {showImport ? "Close import" : "Add material"}
+              {!showImport && <IconPlus />}
+              <span>{showImport ? "Close import" : "Add material"}</span>
             </Button>}
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -338,16 +388,20 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
             {visible.length > 0 && <ul className="source-list">
               {visible.map((item) => {
                 const status = states[item.id === document?.id ? document.status : item.status];
+                const isActive = item.id === activeId;
                 return (
                   <li key={item.id}>
-                    <button type="button" className={cn("source-item", item.id === activeId && "source-item-active")}
-                      aria-current={item.id === activeId ? "true" : undefined} onClick={() => {
+                    <button type="button" className={cn("source-item", isActive && "source-item-active")}
+                      aria-current={isActive ? "true" : undefined} onClick={() => {
                         setSelectedId(item.id);
                         setPracticeTarget(undefined);
                       }}>
-                      <span className="source-item-title">{item.title}</span>
-                      <span className="source-item-meta">{kinds[item.kind]}</span>
-                      <span className="source-item-status" data-ready={status === states.ready}>{status}</span>
+                      <SourceKindBadgeIcon kind={item.kind} active={isActive} />
+                      <span className="flex min-w-0 flex-col gap-1">
+                        <span className="source-item-title">{item.title}</span>
+                        <span className="source-item-meta">{kinds[item.kind]}</span>
+                        <span className="source-item-status" data-ready={status === states.ready}>{status}</span>
+                      </span>
                     </button>
                   </li>
                 );
@@ -364,7 +418,10 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
           {current.isError && <Button variant="outline" className="min-h-9 self-start" onClick={() => current.refetch()}>Reload material</Button>}
           {activeId && !document && current.isPending && <p role="status">Opening material…</p>}
           {!activeId && documents.isSuccess && <Card className="workspace-empty">
-            <CardHeader>
+            <CardHeader className="items-center sm:items-start">
+              <span className="mb-2 grid size-12 place-items-center rounded-2xl bg-surface-periwinkle text-foreground" aria-hidden="true">
+                <IconBooks className="size-6" />
+              </span>
               <CardTitle role="heading" aria-level={2}>Add your first source</CardTitle>
               <CardDescription>Once your material is ready, choose a topic, answer a practice question, or ask about the source.</CardDescription>
             </CardHeader>
@@ -373,7 +430,17 @@ function Library({ auth, learnerId }: { auth: SupabaseClient; learnerId: string 
             <CardHeader>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="secondary">{kinds[document.kind]}</Badge>
-                <span className={cn("text-sm", document.status === "ready" ? "text-positive" : "text-muted-foreground")}>{states[document.status]}</span>
+                <span className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium",
+                  document.status === "ready"
+                    ? "bg-surface-mint text-positive"
+                    : document.status === "failed"
+                      ? "bg-surface-orchid text-orchid-ink"
+                      : "bg-surface-apricot text-warning-ink",
+                )}>
+                  {document.status === "ready" && <IconCheckCircle className="size-3.5" />}
+                  <span>{states[document.status]}</span>
+                </span>
                 <div className="ml-auto"><DeleteMaterial key={document.id} api={api} document={document} onDeleted={removeFromLibrary} onReconnect={reconnect} /></div>
               </div>
               <CardTitle ref={studyHeadingRef} id="study-document-heading" tabIndex={-1} role="heading" aria-level={2} className="document-title outline-none">{document.title}</CardTitle>
@@ -453,7 +520,7 @@ function ImportForm({
   }
 
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} className="rounded-2xl border border-border bg-deep/55 p-4">
       <fieldset disabled={upload.isPending || preparing}>
         <FieldGroup className="gap-4">
           <Field><FieldLabel htmlFor="material-kind">Source type</FieldLabel>
@@ -476,7 +543,10 @@ function ImportForm({
           {kind === "pdf" && <Field><FieldLabel htmlFor="source-pdf">PDF file (up to 8 MiB)</FieldLabel>
             <Input id="source-pdf" name="pdf" type="file" accept=".pdf,application/pdf" required />
           </Field>}
-          {kind === "photo" && <Field><FieldLabel htmlFor="source-photo">Handwritten photo, PNG, JPEG, or WebP (up to 8 MiB)</FieldLabel>
+          {kind === "photo" && <Field><FieldLabel htmlFor="source-photo" className="items-center">
+            <IconCamera className="size-3.5 text-accent" />
+            <span>Handwritten photo, PNG, JPEG, or WebP (up to 8 MiB)</span>
+          </FieldLabel>
             <Input id="source-photo" name="photo" type="file" accept="image/png,image/jpeg,image/webp" required />
           </Field>}
           <Button type="submit" className="min-h-10">{upload.isPending ? "Uploading…" : "Import material"}</Button>

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AlertDialog } from "radix-ui";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { IconTrash } from "@/components/ui/icons";
 import ErrorNotice from "./error-notice";
 import type { StudyDocument, TutorApi } from "./tutor-api";
 
@@ -28,11 +29,16 @@ export default function DeleteMaterial({ api, document, onDeleted, onReconnect }
         setOpen(next);
       }
     }}>
-      <AlertDialog.Trigger asChild><Button variant="outline" size="sm">Delete material</Button></AlertDialog.Trigger>
+      <AlertDialog.Trigger asChild>
+        <Button variant="outline" size="sm">
+          <IconTrash />
+          <span>Delete material</span>
+        </Button>
+      </AlertDialog.Trigger>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="alert-dialog-overlay fixed inset-0 z-40 bg-black/60" />
-        <AlertDialog.Content className="alert-dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-xl border border-border bg-card p-5">
-          <AlertDialog.Title className="text-lg font-semibold">Delete this material?</AlertDialog.Title>
+        <AlertDialog.Overlay className="alert-dialog-overlay fixed inset-0 z-40 bg-[#14131a]/45 backdrop-blur-[2px]" />
+        <AlertDialog.Content className="alert-dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-3xl border border-border bg-card p-6 shadow-[0_24px_54px_-24px_rgba(20,19,26,0.35)]">
+          <AlertDialog.Title className="font-display text-lg font-semibold text-foreground">Delete this material?</AlertDialog.Title>
           <AlertDialog.Description className="text-sm text-muted-foreground wrap-anywhere">
             Permanently delete “{document.title}” and its files, topics, questions, attempts, and mastery.
           </AlertDialog.Description>

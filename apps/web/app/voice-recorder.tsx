@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { IconMic } from "@/components/ui/icons";
 
 import ErrorNotice from "./error-notice";
 import type { Language, Transcript, TutorApi } from "./tutor-api";
@@ -266,7 +267,8 @@ export default function VoiceRecorder({ api, documentId, language, currentAnswer
     <div className="flex flex-col items-start gap-2">
       {(phase === "idle" || phase === "error") && (
         <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => void start()}>
-          {phase === "error" ? "Try recording again" : "Record answer"}
+          <IconMic />
+          <span>{phase === "error" ? "Try recording again" : "Record answer"}</span>
         </Button>
       )}
       {phase === "idle" && (
@@ -279,8 +281,8 @@ export default function VoiceRecorder({ api, documentId, language, currentAnswer
         </>
       )}
       {phase === "recording" && (
-        <>
-          <p role="status" className="flex items-center gap-2">
+        <div className="flex flex-col items-start gap-2 rounded-2xl border border-danger/35 bg-surface-orchid/40 px-3.5 py-2.5">
+          <p role="status" className="flex items-center gap-2 text-sm font-medium text-foreground">
             <span className="live-dot" aria-hidden="true" />
             <span>Recording <span className="font-mono tabular-nums">{formatElapsed(elapsed)} / 2:00</span>…</span>
           </p>
@@ -288,7 +290,7 @@ export default function VoiceRecorder({ api, documentId, language, currentAnswer
             <Button type="button" size="sm" onClick={() => finish(false)}>Stop and transcribe</Button>
             <Button type="button" variant="outline" size="sm" onClick={cancel}>Cancel</Button>
           </div>
-        </>
+        </div>
       )}
       {phase === "encoding" && <p role="status">Preparing audio…</p>}
       {phase === "sending" && (

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { IconCalendarClock } from "@/components/ui/icons";
 
 import ErrorNotice from "./error-notice";
 import type { Difficulty, Review, TutorApi } from "./tutor-api";
@@ -96,30 +97,45 @@ export default function DueReviews({
           </Button>
         )}
         {hasSuccess && !activeError && dueRows.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {page ? "There are no due reviews on this page." : "No reviews are due right now."}
-          </p>
+          <div className="flex flex-col items-start gap-2 rounded-2xl border border-dashed border-input bg-deep/55 p-5">
+            <span className="grid size-10 place-items-center rounded-xl bg-surface-lavender text-accent" aria-hidden="true">
+              <IconCalendarClock className="size-5" />
+            </span>
+            <p className="text-sm font-medium text-foreground">
+              {page ? "There are no due reviews on this page." : "No reviews are due right now."}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Topics flagged after two scores below 60 appear here on their 1, 3, or 7-day cadence.
+            </p>
+          </div>
         )}
         {dueRows.length > 0 && (
-          <ol className="grid gap-2">
+          <ol className="grid gap-2.5">
             {dueRows.map((row) => {
               const overdue = isOverdue(row.due_at);
               return (
                 <li
                   key={row.topic_id}
-                  className="flex flex-col items-start justify-between gap-3 rounded-lg border px-3 py-3 sm:flex-row sm:items-center"
+                  className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-border bg-deep/45 px-4 py-3.5 sm:flex-row sm:items-center"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium wrap-anywhere">{row.topic_title}</span>
-                      <Badge variant="default" className="border-transparent bg-accent text-accent-foreground">
+                      <span className="font-semibold wrap-anywhere text-foreground">{row.topic_title}</span>
+                      <Badge
+                        variant="default"
+                        className={
+                          overdue
+                            ? "border-transparent bg-surface-orchid text-orchid-ink"
+                            : "border-transparent bg-surface-apricot text-warning-ink"
+                        }
+                      >
                         {overdue ? "Overdue" : "Due today"}
                       </Badge>
                       <Badge variant="outline">{difficulties[row.difficulty]}</Badge>
-                      <Badge variant="outline">{row.interval_days}-day step</Badge>
+                      <Badge variant="secondary">{row.interval_days}-day step</Badge>
                     </div>
-                    <p className="text-sm text-muted-foreground wrap-anywhere">{row.document_title}</p>
-                    <p className="text-xs text-muted-foreground">Due {formatLocalDateTime(row.due_at)}</p>
+                    <p className="mt-1 text-sm text-muted-foreground wrap-anywhere">{row.document_title}</p>
+                    <p className="font-mono text-xs text-muted-foreground tabular-nums">Due {formatLocalDateTime(row.due_at)}</p>
                   </div>
                   <Button
                     size="sm"
@@ -151,8 +167,8 @@ export default function DueReviews({
           </div>
         )}
         {upcomingRows.length > 0 && (
-          <section className="flex flex-col gap-2 border-t pt-4" aria-label="Upcoming scheduled reviews">
-            <h3 className="text-sm font-medium">Upcoming scheduled reviews</h3>
+          <section className="flex flex-col gap-2.5 border-t border-border pt-4" aria-label="Upcoming scheduled reviews">
+            <h3 className="font-display text-base font-semibold text-foreground">Upcoming scheduled reviews</h3>
             <p className="text-xs text-muted-foreground">
               Future reviews open here when they become due.
             </p>
@@ -160,17 +176,17 @@ export default function DueReviews({
               {upcomingRows.map((row) => (
                 <li
                   key={row.topic_id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2.5"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white px-4 py-3"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium wrap-anywhere">{row.topic_title}</span>
+                      <span className="text-sm font-semibold wrap-anywhere text-foreground">{row.topic_title}</span>
                       <Badge variant="outline">Upcoming</Badge>
                       <Badge variant="outline">{difficulties[row.difficulty]}</Badge>
-                      <Badge variant="outline">{row.interval_days}-day step</Badge>
+                      <Badge variant="secondary">{row.interval_days}-day step</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground wrap-anywhere">{row.document_title}</p>
-                    <p className="text-xs text-muted-foreground">Scheduled for {formatLocalDateTime(row.due_at)}</p>
+                    <p className="mt-1 text-xs text-muted-foreground wrap-anywhere">{row.document_title}</p>
+                    <p className="font-mono text-xs text-muted-foreground tabular-nums">Scheduled for {formatLocalDateTime(row.due_at)}</p>
                   </div>
                 </li>
               ))}

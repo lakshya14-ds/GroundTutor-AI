@@ -1,3 +1,4 @@
+import { BooksMark } from "@/components/ui/books-brand";
 import TutorWorkspace from "./tutor-workspace";
 
 export default function Home() {
@@ -6,10 +7,15 @@ export default function Home() {
       <a href="#main-content" className="skip-link">Skip to main content</a>
       <header className="workspace-header">
         <div className="workspace-header-inner">
-          <span className="brand-icon" aria-hidden="true">G</span>
-          <span className="brand-word">GroundTutor</span>
-          <span className="header-divider" aria-hidden="true" />
-          <span className="text-sm font-normal text-muted-foreground">Study workspace</span>
+          <div className="brand-group">
+            <BooksMark size="sm" />
+            <span className="brand-word">GroundTutor</span>
+            <span className="header-divider" aria-hidden="true" />
+            <span className="hidden text-sm font-normal text-muted-foreground sm:inline">Study workspace</span>
+          </div>
+          <span className="hidden rounded-full bg-surface-lavender px-3 py-1 text-xs font-medium text-accent sm:inline-flex">
+            Source-grounded
+          </span>
         </div>
       </header>
       <TutorWorkspace />

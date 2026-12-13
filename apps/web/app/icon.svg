@@ -1,4 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="GroundTutor">
-  <rect width="64" height="64" rx="14" fill="#225641" />
-  <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Georgia, serif" font-size="38" fill="#ffffff">G</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="GroundTutor stacked study books">
+  <rect width="64" height="64" rx="16" fill="#C4CCFA" />
+  <g stroke="#14131A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="13" y="38" width="38" height="11" rx="3" fill="#6F79EE" />
+    <path d="M18 38V49" />
+    <rect x="16" y="25" width="35" height="11" rx="3" fill="#8BB7F7" />
+    <path d="M21 25V36" />
+    <rect x="14" y="13" width="32" height="10" rx="3" fill="#FFFDF7" />
+    <path d="M20 13V23" />
+    <path d="M35 13V19L37.5 17.5L40 19V13" fill="#FFB86B" />
+  </g>
 </svg>

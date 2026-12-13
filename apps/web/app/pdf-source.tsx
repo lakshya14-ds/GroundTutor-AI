@@ -17,7 +17,7 @@ export default function PdfSource({ file, page }: { file: Blob; page: number }) 
   }, []);
 
   return (
-    <div ref={container} className="overflow-hidden rounded-lg border bg-white">
+    <div ref={container} className="overflow-hidden rounded-xl border border-border bg-white shadow-xs">
       <Document file={file} loading={<p role="status" className="p-3">Opening PDF…</p>}
         error={<p role="alert" className="p-3">Could not display this PDF.</p>}>
         <Page pageNumber={page} width={Math.max(width, 1)} renderAnnotationLayer={false}

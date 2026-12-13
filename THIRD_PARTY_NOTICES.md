@@ -8,7 +8,7 @@
 
 ## Original Assets and Sample Material
 
-- **App Icon** ([apps/web/app/icon.svg](apps/web/app/icon.svg)): Original 64×64 SVG asset authored for GroundTutor AI. Uses system `Georgia` serif fallback typography (no bundled or remote external fonts).
+- **App Icon & Hero Artwork** ([apps/web/app/icon.svg](apps/web/app/icon.svg), [books-brand.tsx](apps/web/components/ui/books-brand.tsx)): Original SVG assets authored for GroundTutor AI (stacked study books emblem and open-notebook illustration). No external stock assets or character illustrations.
 - **Frozen Evaluation & Sample PDF Fixture** ([apps/api/eval/v1/pages.py](apps/api/eval/v1/pages.py), [cases.json](apps/api/eval/v1/cases.json), [manifest.json](apps/api/eval/v1/manifest.json)): Synthetic 12-page kelp-farming field notes authored specifically for GroundTutor AI (`build_eval_pdf`, `sha256: d3ff2ac57e59009b24a784bceae24be30a718c4925903ea03ea999df8ba34cb3`). All facts are fictional with zero external copyright or dataset license obligations.
 - **Ingestion Fixture Data** ([apps/api/scripts/check_ingestion.py](apps/api/scripts/check_ingestion.py)): Synthetic PDF/notes/HTML strings authored for offline pipeline verification.
 
@@ -59,7 +59,7 @@ Verified from `node_modules/*/package.json`:
 | `@tanstack/react-query` | `5.108.7` | MIT |
 | `class-variance-authority` | `0.7.1` | Apache-2.0 |
 | `clsx` | `2.1.1` | MIT |
-| `@fontsource-variable/fraunces`, `@fontsource-variable/instrument-sans` | `5.3.2` / `5.3.1` | OFL-1.1 (bundled display + interface variable fonts, no build-time fetch) |
+| `@fontsource-variable/plus-jakarta-sans`, `@fontsource-variable/instrument-sans` | `5.3.1` / `5.3.1` | OFL-1.1 (bundled display + interface variable fonts, no build-time fetch) |
 | `next` | `16.5.1` | MIT |
 | `radix-ui` | `1.8.4` | MIT |
 | `react`, `react-dom` | `19.3.1` | MIT |

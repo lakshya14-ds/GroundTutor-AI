@@ -64,7 +64,7 @@ function PageImage({ api, learnerId, documentId, title, page, onReconnect }: {
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={url} alt={`Scanned page ${page} of ${title}`}
-      className="w-full rounded-lg border bg-white" />
+      className="w-full rounded-2xl border border-border bg-white shadow-xs" />
   );
 }
 
@@ -99,24 +99,31 @@ function ReviewPageCard({ api, learnerId, document, page, onReconnect }: {
     onSettled: () => { void queries.invalidateQueries({ queryKey: reviewKey }); },
   });
   const busy = decide.isPending || retry.isPending;
-  const decided = page.status === "confirmed" || page.status === "skipped";
+  const badgeTone =
+    page.status === "confirmed"
+      ? "border-transparent bg-surface-mint text-positive"
+      : page.status === "failed"
+        ? "border-transparent bg-surface-orchid text-orchid-ink"
+        : page.status === "needs_review"
+          ? "border-transparent bg-surface-apricot text-warning-ink"
+          : "";
   return (
-    <article aria-labelledby={`review-page-${page.page_number}`} className="animate-enter flex flex-col gap-4 rounded-xl border border-border bg-card p-3 sm:p-4">
+    <article aria-labelledby={`review-page-${page.page_number}`} className="animate-enter flex flex-col gap-4 rounded-2xl border border-border bg-deep/55 p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 id={`review-page-${page.page_number}`} className="text-base font-semibold">Page {page.page_number}</h3>
-        <Badge variant={decided ? "default" : "secondary"}>{pageStates[page.status]}</Badge>
+        <h3 id={`review-page-${page.page_number}`} className="font-display text-base font-semibold text-foreground">Page {page.page_number}</h3>
+        <Badge variant="outline" className={badgeTone}>{pageStates[page.status]}</Badge>
       </div>
       <div className="review-grid">
         <PageImage api={api} learnerId={learnerId} documentId={document.id} title={document.title} page={page.page_number} onReconnect={onReconnect} />
         <div className="flex min-w-0 flex-col gap-3">
-          <section aria-label={`Recognized text for page ${page.page_number}`}>
-            <h4 className="mb-1 text-sm font-semibold">Recognized text</h4>
+          <section aria-label={`Recognized text for page ${page.page_number}`} className="rounded-xl border border-border bg-white p-3.5">
+            <h4 className="mb-1.5 text-sm font-semibold text-foreground">Recognized text</h4>
             <MarkedDraft text={page.draft_text} spans={page.uncertain_spans} />
             {page.uncertain_spans.length > 0 && page.status === "needs_review" && (
-              <p className="mt-1 text-xs text-muted-foreground">Highlighted words are uncertain. Check them against the image.</p>
+              <p className="mt-1.5 text-xs text-muted-foreground">Highlighted words are uncertain. Check them against the image.</p>
             )}
             {page.status === "failed" && (
-              <Alert className="mt-2"><AlertTitle>Recognition failed</AlertTitle>
+              <Alert variant="destructive" className="mt-2"><AlertTitle>Recognition failed</AlertTitle>
                 <AlertDescription>Retry recognition, or type the page yourself and confirm.</AlertDescription></Alert>
             )}
           </section>
@@ -138,7 +145,7 @@ function ReviewPageCard({ api, learnerId, document, page, onReconnect }: {
           </div>
           {(decide.isPending || retry.isPending) && <p role="status">Saving your review…</p>}
           <ErrorNotice error={decide.error ?? retry.error} onReconnect={onReconnect} />
-          {page.status === "confirmed" && <p role="status" className="text-sm text-muted-foreground">Confirmed. Only this text enters your study material.</p>}
+          {page.status === "confirmed" && <p role="status" className="text-sm text-positive">Confirmed. Only this text enters your study material.</p>}
           {page.status === "skipped" && <p role="status" className="text-sm text-muted-foreground">Skipped. This page contributes no text.</p>}
         </div>
       </div>

@@ -9,7 +9,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { IconMessageQuestion, IconTarget } from "@/components/ui/icons";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
 import ErrorNotice from "./error-notice";
 import VoiceRecorder from "./voice-recorder";
@@ -74,9 +76,15 @@ export default function StudySession({
     <CardContent className="flex flex-col gap-6">
       <div className="study-actions" role="group" aria-label="Study mode">
         <Button className="min-h-9" variant={mode === "practice" ? "default" : "outline"} aria-pressed={mode === "practice"}
-          onClick={() => { setMode("practice"); setCitation(undefined); }}>Practice</Button>
+          onClick={() => { setMode("practice"); setCitation(undefined); }}>
+          <IconTarget />
+          <span>Practice</span>
+        </Button>
         <Button className="min-h-9" variant={mode === "ask" ? "default" : "outline"} aria-pressed={mode === "ask"}
-          onClick={() => { setMode("ask"); setCitation(undefined); }}>Ask the source</Button>
+          onClick={() => { setMode("ask"); setCitation(undefined); }}>
+          <IconMessageQuestion />
+          <span>Ask the source</span>
+        </Button>
       </div>
       <div hidden={mode !== "practice"}>
         <Practice
@@ -292,7 +300,7 @@ function Practice({
         </fieldset>
       </form>
       {topics.isSuccess && !ranked.length && (
-        <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+        <div className="flex flex-col items-start gap-2 rounded-2xl border border-dashed border-input bg-deep/50 p-4 text-sm text-muted-foreground">
           <p>No study topics were extracted for this source.</p>
           <Button type="button" size="sm" variant="outline" className="min-h-9" onClick={onOpenAsk}>
             Ask the source instead
@@ -315,16 +323,16 @@ function Practice({
         {reviews.isError && <Button variant="outline" className="min-h-9" onClick={() => reviews.refetch()}>Reload schedule</Button>}
       </div>
       {question.isPending && <p role="status">Writing and checking a question against your source…</p>}
-      {activeQuestion && <form className="question-area" onSubmit={(event) => {
+      {activeQuestion && <form className="question-area animate-enter" onSubmit={(event) => {
         event.preventDefault();
         if (answer.trim() && !attempt.isPending) attempt.mutate({ question_id: activeQuestion.id, answer: answer.trim() });
       }}>
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">Difficulty: {difficulties[activeQuestion.difficulty]}</Badge>
           {activeQuestion.mode === "review" && (
-            <Badge variant="default" className="border-transparent bg-accent text-accent-foreground">Due review</Badge>
+            <Badge variant="default" className="border-transparent bg-surface-apricot text-warning-ink">Due review</Badge>
           )}
-          <span className="text-xs text-muted-foreground">{kinds[activeQuestion.kind]}</span>
+          <span className="text-xs font-medium text-muted-foreground">{kinds[activeQuestion.kind]}</span>
         </div>
         <p className="question-prompt" lang={activeQuestion.language}>{activeQuestion.prompt}</p>
         <Field><FieldLabel htmlFor="practice-answer">Your answer</FieldLabel>
@@ -393,7 +401,14 @@ function Practice({
       {feedback && <Card className="feedback-card animate-enter" aria-live="polite">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle role="heading" aria-level={3}>Feedback</CardTitle>
-          <span className={feedback.score === null ? "score score-ungraded" : "score"}>
+          <span className={cn(
+            "score",
+            feedback.score === null
+              ? "score-ungraded"
+              : feedback.score >= 60
+                ? "score-good"
+                : "score-low",
+          )}>
             {feedback.score === null ? "Ungraded" : `${feedback.score} / 100`}
           </span>
         </CardHeader>
@@ -455,7 +470,7 @@ function Ask({
   });
   return (
     <div className="flex flex-col gap-5">
-      <form className="flex flex-col items-start gap-3" onSubmit={(event) => {
+      <form className="flex flex-col items-start gap-3 rounded-2xl border border-[#DDD9F8] bg-deep/70 p-4 sm:p-5" onSubmit={(event) => {
         event.preventDefault();
         if (prompt.trim() && !ask.isPending) ask.mutate(prompt.trim());
       }}>
@@ -492,8 +507,8 @@ function EvidenceList({ evidence, open }: { evidence: Evidence[]; open: (item: E
   if (!evidence.length) return null;
   return (
     <section aria-label="Original source evidence">
-      <h4 className="mb-2 text-sm font-semibold">Original source evidence</h4>
-      <ul className="flex flex-col gap-2">
+      <h4 className="mb-2.5 text-sm font-semibold text-foreground">Original source evidence</h4>
+      <ul className="flex flex-col gap-2.5">
         {evidence.map((item, index) => (
           <li
             key={`${item.chunk_id}:${item.quote}`}
@@ -567,7 +582,7 @@ function SourceViewer({
         <h3 ref={heading} tabIndex={-1} id="source-location">Source · {locator(citation)}</h3>
         <Button variant="outline" size="sm" className="min-h-9" onClick={close}>Close source</Button>
       </div>
-      <blockquote className="readable-text">{citation.quote}</blockquote>
+      <blockquote className="readable-text text-muted-foreground">{citation.quote}</blockquote>
       {sourceQuery.isPending && <p role="status">Loading the original source…</p>}
       <ErrorNotice error={sourceQuery.error} onReconnect={onReconnect} />
       {sourceQuery.isError && <Button variant="outline" className="min-h-9 self-start" onClick={() => sourceQuery.refetch()}>Reload source</Button>}
